@@ -1,11 +1,11 @@
 'use client';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { supabase, supabaseConfigured, OWNER_EMAIL } from '../lib/supabase';
-import { SEED_LISTINGS, galleryFor, imageFor, rowToListing, listingToRow } from '../lib/seed';
+import { SEED_LISTINGS, IMAGE_MAP, galleryFor, imageFor, rowToListing, listingToRow } from '../lib/seed';
 import { CITIES, devName, priceLabel, type Enquiry, type Listing, type Profile, type SiteSettings } from '../lib/types';
 import { KACHNA_YOY, MICRO_MARKETS, INSIGHT_NOTES } from '../lib/insights';
 
-type View = 'home' | 'Residential' | 'Commercial' | 'Industrial' | 'insights' | 'map' | 'favourites' | 'admin';
+type View = 'home' | 'Residential' | 'Commercial' | 'Industrial' | 'insights' | 'map' | 'favourites' | 'admin' | 'compare';
 const CACHE_KEY = 'nestapp_listings_cache_v1';
 const CITY_KEY = 'nestgroup_city_v1';
 const THEME_KEY = 'nestgroup_theme_v1';
@@ -25,6 +25,13 @@ export default function Home() {
   const [favs, setFavs] = useState<string[]>(() => { try { return JSON.parse(localStorage.getItem('nestapp_favs') || '[]'); } catch { return []; } });
   const [storyId, setStoryId] = useState<string | null>(null);
   const [settings, setSettings] = useState<SiteSettings | null>(null);
+  const [cityOpen, setCityOpen] = useState(false);
+  const [compareIds, setCompareIds] = useState<string[]>([]);
+  const [imgOverrides, setImgOverrides] = useState<Record<string, string>>(() => { try { return JSON.parse(localStorage.getItem('nestapp_site_images_v1') || '{}'); } catch { return {}; } });
+  const [layoutToggles, setLayoutToggles] = useState<{ showCollections: boolean; showDivisions: boolean; compactCards: boolean }>(() => { try { return JSON.parse(localStorage.getItem('nestapp_layout_v1') || 'null') || { showCollections: true, showDivisions: true, compactCards: false }; } catch { return { showCollections: true, showDivisions: true, compactCards: false }; } });
+  useEffect(() => { try { localStorage.setItem('nestapp_site_images_v1', JSON.stringify(imgOverrides)); } catch {} }, [imgOverrides]);
+  useEffect(() => { try { localStorage.setItem('nestapp_layout_v1', JSON.stringify(layoutToggles)); } catch {} }, [layoutToggles]);
+  const siteImg = (slot: string, fallback: string) => imgOverrides[slot] || fallback;
 
   // ---- Auth (Supabase Auth, session persists across reloads) ----
   const [userId, setUserId] = useState<string | null>(null);
@@ -168,6 +175,22 @@ export default function Home() {
   }, [listings, city, view, sectorFilter, q]);
 
   const story = storyId ? listings.find((l) => l.id === storyId) || null : (listings.find((l) => l.featured) || listings[0] || null);
+  const HERO_KEY = '05aab6a0';
+  const heroImg = siteImg('hero', IMAGE_MAP[HERO_KEY] || '');
+  const storyImg = siteImg('story', imageFor(story || listings[0]) === heroImg ? (IMAGE_MAP['eaba1401'] || imageFor(story || listings[0])) : imageFor(story || listings[0]));
+  const COLLECTIONS: { label: string; key: string; slot: string; query: string }[] = [
+    { label: 'Luxury Villas', key: 'f47ec0b1', slot: 'col-villas', query: 'villa' },
+    { label: 'Residential Plots', key: '2ab7d13c', slot: 'col-plots', query: 'plot' },
+    { label: 'Sky Penthouses', key: 'f805e269', slot: 'col-penthouses', query: 'penthouse' },
+    { label: 'Modern Offices', key: 'd378f3b4', slot: 'col-offices', query: 'office' },
+    { label: 'Large Warehouses', key: '898d5d85', slot: 'col-warehouses', query: 'warehouse' },
+  ];
+  const SECTOR_COVERS: Record<string, { key: string; slot: string }> = {
+    Residential: { key: '64378335', slot: 'sector-Residential' },
+    Commercial: { key: 'e78a1f13', slot: 'sector-Commercial' },
+    Industrial: { key: '900f0d0a', slot: 'sector-Industrial' },
+  };
+  const cityCounts = (c: string) => c === 'All Chhattisgarh' ? listings.length : listings.filter((l) => l.city === c).length;
   const areas = useMemo(() => [...new Set(filtered.map((l) => l.locality))].sort(), [filtered]);
 
   function shareListing(l: Listing) {
@@ -227,22 +250,40 @@ export default function Home() {
     }
   }
 
-  const similar = (l: Listing) => {
+  const similar = (l: Listing): { listing: Listing; reasons: string[] }[] => {
     const same = listings.filter((x) => x.id !== l.id && x.sector === l.sector);
     const scored = same.map((x) => {
-      let s = 0;
-      if (x.locality === l.locality) s += 3; else if (x.city === l.city) s += 1;
-      if (l.priceMin && x.priceMin && Math.abs(x.priceMin - l.priceMin) / l.priceMin <= 0.25) s += 2;
-      return { x, s };
-    }).sort((a, b) => b.s - a.s).slice(0, 3).map((r) => r.x);
+      let s = 0; const reasons: string[] = [];
+      if (x.locality === l.locality) { s += 3; reasons.push('Same area'); }
+      else if (x.city === l.city) { s += 1; reasons.push('Same city'); }
+      if (l.priceMin && x.priceMin && Math.abs(x.priceMin - l.priceMin) / l.priceMin <= 0.25) { s += 2; reasons.push('Similar price'); }
+      if (x.type === l.type) reasons.push(x.type);
+      return { x, s, reasons: reasons.length ? reasons : ['More in this sector'] };
+    }).sort((a, b) => b.s - a.s).slice(0, 3).map((r) => ({ listing: r.x, reasons: r.reasons }));
     return scored;
   };
 
+  function toggleCompare(l: Listing) {
+    setCompareIds((ids) => {
+      if (ids.includes(l.id)) return ids.filter((x) => x !== l.id);
+      if (ids.length >= 3) { setNotice('Compare holds up to 3 properties. Remove one first.'); return ids; }
+      return [...ids, l.id];
+    });
+  }
+
+  async function saveHeadline(headline: string) {
+    if (!supabase || !isAdmin) { setNotice('Admin sign-in is required.'); return; }
+    const { error } = await supabase.from('site_settings').upsert({ id: 'main', story_listing_id: storyId, hero_headline: headline });
+    if (error) { setNotice('Headline not saved: ' + error.message); return; }
+    setSettings((prev) => ({ id: 'main', story_listing_id: storyId, hero_headline: headline } as SiteSettings));
+    setNotice('Headline updated for everyone.');
+  }
+
   return (
-    <div style={{ maxWidth: 1080, margin: '0 auto', padding: '12px 14px 90px' }}>
+    <div className={layoutToggles.compactCards ? 'compact' : ''} style={{ maxWidth: 1080, margin: '0 auto', padding: '12px 14px 140px' }}>
       <header className="glass" style={{ position: 'sticky', top: 10, zIndex: 40, display: 'flex', gap: 10, alignItems: 'center', padding: '10px 14px', marginBottom: 14 }}>
         <button onClick={() => { setView('home'); setSharedMode(false); }} style={{ background: 'none', border: 0, cursor: 'pointer', display: 'flex', alignItems: 'center', gap: 8, fontWeight: 800 }}>
-          <span style={{ width: 30, height: 30, borderRadius: 10, background: 'var(--pine)', color: '#F7F3EA', display: 'grid', placeItems: 'center', fontFamily: 'Fraunces,serif' }}>n</span>
+          {imgOverrides['logo'] ? <img src={imgOverrides['logo']} alt="Nest Group logo" style={{ width: 30, height: 30, borderRadius: 10, objectFit: 'cover' }} /> : <span style={{ width: 30, height: 30, borderRadius: 10, background: 'var(--pine)', color: '#F7F3EA', display: 'grid', placeItems: 'center', fontFamily: 'Fraunces,serif' }}>n</span>}
           NEST GROUP
         </button>
         <span style={{ flex: 1 }} />
@@ -267,32 +308,34 @@ export default function Home() {
       )}
       {notice && <div className="glass" style={{ padding: '10px 14px', marginBottom: 12, fontSize: 14 }}>{notice} <button className="chip" onClick={() => setNotice('')}>Dismiss</button></div>}
 
-      <nav style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginBottom: 14 }}>
-        {(['home', 'Residential', 'Commercial', 'Industrial', 'insights', 'map', 'favourites'] as View[]).map((v) => (
-          <button key={v} className={'chip' + (view === v ? ' on' : '')} onClick={() => setView(v)}>{v === 'home' ? 'Home' : v}</button>
-        ))}
-        {isAdmin && <button className={'chip' + (view === 'admin' ? ' on' : '')} onClick={() => { setView('admin'); loadAdminData(); }}>Admin</button>}
-      </nav>
+
+      {view === 'home' && !sharedMode && (
+        <div className="glass shine" style={{ padding: '9px 14px', marginBottom: 14, fontSize: 14, display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
+          {profile ? (<><span><strong>Hello, {profile.full_name || profile.email}</strong>{profile.phone ? ` · ${profile.phone}` : ''}</span><span style={{ flex: 1 }} /><button className="chip" onClick={() => { if (confirm('Sign out?')) signOut(); }}>Sign out</button></>)
+          : (<><span>Welcome to Nest Group — sign in to save favourites and see your enquiries.</span><span style={{ flex: 1 }} /><button className="chip" onClick={() => { setAuthMode('signin'); setAuthOpen(true); }}>Sign in</button></>)}
+        </div>
+      )}
 
       {view === 'home' && (
         <section>
-          <div className="glass" style={{ padding: '26px 22px', backgroundImage: story ? `linear-gradient(rgba(16,24,18,.45),rgba(16,24,18,.45)),url(${imageFor(story)})` : undefined, backgroundSize: 'cover', backgroundPosition: 'center', color: '#F7F3EA' }}>
-            <h1 className="serif" style={{ fontSize: 34, margin: '0 0 6px', fontWeight: 500, letterSpacing: '.02em' }}>{settings?.hero_headline || 'Find Properties in Chhattisgarh'}</h1>
-            <p style={{ margin: '0 0 16px', opacity: .9 }}>Residential · Commercial · Industrial — one stop for buying, selling, leasing and renting.</p>
-            <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search locality, project or developer…" aria-label="Search properties" style={{ background: 'rgba(255,253,247,.94)' }} />
-          </div>
-          <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginTop: 12, alignItems: 'center' }}>
-            <span className="small muted" style={{ fontWeight: 700 }}>City</span>
-            {[...CITIES, 'All Chhattisgarh'].map((c) => (
-              <button key={c} className={'chip' + (city === c ? ' on' : '')} onClick={() => setCity(c)}>{c}{c !== 'All Chhattisgarh' ? ` (${listings.filter((l) => l.city === c).length})` : ''}</button>
-            ))}
+          <div className="hero">
+            <div className="hero-photo">{heroImg && <img src={heroImg} alt="Homes across Chhattisgarh — representative image" />}</div>
+            <div className="hero-sheet">
+              <h1 className="serif" style={{ fontSize: 34, margin: '0 0 6px', fontWeight: 500, letterSpacing: '.02em' }}>{settings?.hero_headline || 'Find Properties in Chhattisgarh'}</h1>
+              <p className="muted" style={{ margin: '0 0 16px' }}>Residential · Commercial · Industrial — one stop for buying, selling, leasing and renting.</p>
+              <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search locality, project or developer…" aria-label="Search properties" />
+              <div style={{ display: 'flex', gap: 8, marginTop: 10, alignItems: 'center', flexWrap: 'wrap' }}>
+                <button className="chip" onClick={() => setCityOpen(true)} aria-haspopup="dialog">City: {city} ▾</button>
+                <span className="small muted">{cityCounts(city)} properties in {city}</span>
+              </div>
+            </div>
           </div>
 
           {story && (
             <section style={{ marginTop: 22 }}>
               <h2 className="serif">Story of the Week</h2>
               <article className="card" onClick={() => setDetail(story)} style={{ cursor: 'pointer' }}>
-                <img className="cover" src={imageFor(story)} alt={`${story.name} — representative image`} style={{ height: 200 }} />
+                <img className="cover" src={storyImg} alt={`${story.name} — representative image`} style={{ height: 200 }} />
                 <div style={{ padding: 14 }}>
                   <span className="tag">Featured</span>
                   <h3 style={{ margin: '8px 0 4px' }}>{story.name}</h3>
@@ -302,36 +345,47 @@ export default function Home() {
             </section>
           )}
 
+          {layoutToggles.showCollections && (
           <section style={{ marginTop: 22 }}>
             <h2 className="serif">Collections</h2>
-            <div style={{ display: 'flex', gap: 10, overflowX: 'auto', paddingBottom: 6 }}>
-              {['Luxury Villas', 'Residential Plots', 'Sky Penthouses', 'Modern Offices', 'Large Warehouses'].map((c) => (
-                <button key={c} className="chip" onClick={() => { setQ(c.includes('Villas') ? 'villa' : c.includes('Plots') ? 'plot' : c.includes('Office') ? 'office' : c.includes('Warehouse') ? 'warehouse' : 'penthouse'); }}>{c}</button>
+            <div className="collection-row">
+              {COLLECTIONS.map((c) => (
+                <button key={c.label} className="collection-tile" onClick={() => { setQ(c.query); }}>
+                  <img src={siteImg(c.slot, IMAGE_MAP[c.key] || '')} alt={`${c.label} — representative image`} loading="lazy" />
+                  <span className="collection-label">{c.label}</span>
+                </button>
               ))}
             </div>
           </section>
+          )}
 
           {(['Residential', 'Commercial', 'Industrial'] as const).map((sector) => {
             const preview = listings.filter((l) => l.sector === sector && (city === 'All Chhattisgarh' || l.city === city)).slice(0, 4);
             return (
               <section key={sector} style={{ marginTop: 22 }}>
+                <div className="sector-cover">
+                  <img src={siteImg(SECTOR_COVERS[sector].slot, IMAGE_MAP[SECTOR_COVERS[sector].key] || '')} alt={`${sector} properties — representative image`} loading="lazy" />
+                  <span className="sector-cover-label">{sector}</span>
+                </div>
                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline' }}>
                   <h2 className="serif">{sector}</h2>
                   <button className="chip" onClick={() => setView(sector)}>See all ({listings.filter((l) => l.sector === sector).length})</button>
                 </div>
-                <div className="grid">{preview.map((l) => <ListingCard key={l.id} l={l} favs={favs} setFavs={setFavs} onOpen={setDetail} onShare={shareListing} onEnquire={() => setEnquiry({ open: true, listing: l, kind: 'Get in Touch' })} isAdmin={isAdmin && !sharedMode} onEdit={() => { setEditing(l); setEditorOpen(true); }} onDelete={() => deleteListing(l.id)} />)}</div>
+                <div className="grid">{preview.map((l) => <ListingCard key={l.id} l={l} favs={favs} setFavs={setFavs} onOpen={setDetail} onShare={shareListing} onEnquire={() => setEnquiry({ open: true, listing: l, kind: 'Get in Touch' })} isAdmin={isAdmin && !sharedMode} onEdit={() => { setEditing(l); setEditorOpen(true); }} onDelete={() => deleteListing(l.id)} comparing={compareIds.includes(l.id)} onCompare={() => toggleCompare(l)} />)}</div>
                 {preview.length === 0 && <p className="muted">No {sector.toLowerCase()} listings in {city} yet — try All Chhattisgarh.</p>}
               </section>
             );
           })}
 
-          <section style={{ marginTop: 24 }} className="glass">
+          {layoutToggles.showDivisions && (
+          <section style={{ marginTop: 24 }} className="glass shine">
             <div style={{ padding: 16 }}>
               <h2 className="serif" style={{ marginTop: 0 }}>Divisions</h2>
               <p><strong>Nest Realty</strong> — Residential · Commercial · Industrial &nbsp;·&nbsp; <strong>Nest Constructions</strong> — Turnkey homes · Fit-outs · Interiors &nbsp;·&nbsp; <strong>Vision Nest</strong> — Launch marketing · Sales · CRM</p>
               <button className="btn terra" onClick={() => setEnquiry({ open: true, listing: null, kind: 'Get in Touch' })}>Get in Touch</button>
             </div>
           </section>
+          )}
         </section>
       )}
 
@@ -339,11 +393,16 @@ export default function Home() {
         <section>
           <h1 className="serif">{view} in {city}</h1>
           <p className="muted">{filtered.length} listings · Prices indicative · Representative images unless stated otherwise.</p>
-          <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginBottom: 12 }}>
+          <div className="sector-cover">
+            <img src={siteImg(SECTOR_COVERS[view].slot, IMAGE_MAP[SECTOR_COVERS[view].key] || '')} alt={`${view} — representative image`} loading="lazy" />
+            <span className="sector-cover-label">{view}</span>
+          </div>
+          <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginBottom: 12, alignItems: 'center' }}>
+            <button className="chip" onClick={() => setCityOpen(true)} aria-haspopup="dialog">City: {city} ▾</button>
             {['All', 'Residential', 'Commercial', 'Industrial'].map((s) => <button key={s} className={'chip' + (sectorFilter === s ? ' on' : '')} onClick={() => setSectorFilter(s)}>{s}</button>)}
             <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search…" style={{ maxWidth: 260 }} />
           </div>
-          <div className="grid">{filtered.map((l) => <ListingCard key={l.id} l={l} favs={favs} setFavs={setFavs} onOpen={setDetail} onShare={shareListing} onEnquire={() => setEnquiry({ open: true, listing: l, kind: 'Get in Touch' })} isAdmin={isAdmin && !sharedMode} onEdit={() => { setEditing(l); setEditorOpen(true); }} onDelete={() => deleteListing(l.id)} />)}</div>
+          <div className="grid">{filtered.map((l) => <ListingCard key={l.id} l={l} favs={favs} setFavs={setFavs} onOpen={setDetail} onShare={shareListing} onEnquire={() => setEnquiry({ open: true, listing: l, kind: 'Get in Touch' })} isAdmin={isAdmin && !sharedMode} onEdit={() => { setEditing(l); setEditorOpen(true); }} onDelete={() => deleteListing(l.id)} comparing={compareIds.includes(l.id)} onCompare={() => toggleCompare(l)} />)}</div>
           {filtered.length === 0 && <p className="muted">No listings match. Try another city or clear the search.</p>}
           {isAdmin && <p><button className="btn" onClick={() => { setEditing(null); setEditorOpen(true); }}>+ Add Property</button></p>}
         </section>
@@ -353,7 +412,7 @@ export default function Home() {
         <section>
           <h1 className="serif">Favourites</h1>
           {favs.length === 0 ? <p className="muted">No favourites yet. Tap the heart on a property to save it on this device.</p> : (
-            <div className="grid">{listings.filter((l) => favs.includes(l.id)).map((l) => <ListingCard key={l.id} l={l} favs={favs} setFavs={setFavs} onOpen={setDetail} onShare={shareListing} onEnquire={() => setEnquiry({ open: true, listing: l, kind: 'Get in Touch' })} isAdmin={false} onEdit={() => {}} onDelete={() => {}} />)}</div>
+            <div className="grid">{listings.filter((l) => favs.includes(l.id)).map((l) => <ListingCard key={l.id} l={l} favs={favs} setFavs={setFavs} onOpen={setDetail} onShare={shareListing} onEnquire={() => setEnquiry({ open: true, listing: l, kind: 'Get in Touch' })} isAdmin={false} onEdit={() => {}} onDelete={() => {}} comparing={compareIds.includes(l.id)} onCompare={() => toggleCompare(l)} />)}</div>
           )}
         </section>
       )}
@@ -363,16 +422,46 @@ export default function Home() {
           <h1 className="serif">Map — Chhattisgarh</h1>
           <p className="muted">List-first map. Pick a city, then an area.</p>
           <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-            {[...CITIES, 'All Chhattisgarh'].map((c) => <button key={c} className={'chip' + (city === c ? ' on' : '')} onClick={() => setCity(c)}>{c} ({c === 'All Chhattisgarh' ? listings.length : listings.filter((l) => l.city === c).length})</button>)}
+            <button className="chip" onClick={() => setCityOpen(true)} aria-haspopup="dialog">City: {city} ▾</button>
+            <span className="small muted">{cityCounts(city)} properties</span>
           </div>
           <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginTop: 10 }}>
             {areas.map((a) => <button key={a} className="chip" onClick={() => setQ(a)}>{a}</button>)}
           </div>
-          <div className="grid" style={{ marginTop: 14 }}>{filtered.map((l) => <ListingCard key={l.id} l={l} favs={favs} setFavs={setFavs} onOpen={setDetail} onShare={shareListing} onEnquire={() => setEnquiry({ open: true, listing: l, kind: 'Get in Touch' })} isAdmin={false} onEdit={() => {}} onDelete={() => {}} />)}</div>
+          <div className="grid" style={{ marginTop: 14 }}>{filtered.map((l) => <ListingCard key={l.id} l={l} favs={favs} setFavs={setFavs} onOpen={setDetail} onShare={shareListing} onEnquire={() => setEnquiry({ open: true, listing: l, kind: 'Get in Touch' })} isAdmin={false} onEdit={() => {}} onDelete={() => {}} comparing={compareIds.includes(l.id)} onCompare={() => toggleCompare(l)} />)}</div>
         </section>
       )}
 
-      {view === 'insights' && <InsightsView onOpen={(l) => setDetail(l)} listings={listings} />}
+      {view === 'insights' && <InsightsView onOpen={(l) => setDetail(l)} listings={listings} headerImg={siteImg('insights', IMAGE_MAP['26c250be'] || '')} />}
+
+      {view === 'compare' && (
+        <section>
+          <h1 className="serif">Compare</h1>
+          {compareIds.length < 2 ? <p className="muted">Select 2–3 properties with Compare on any card to see them side by side.</p> : (
+            <div className="compare-table">
+              <div className="cmp-head">Property</div>
+              {compareIds.map((id) => { const l = listings.find((x) => x.id === id)!; return <div key={id}><img src={imageFor(l)} alt={l.name} style={{ borderRadius: 10, height: 90, width: '100%', objectFit: 'cover' }} /><strong>{l.name}</strong></div>; })}
+              <div className="cmp-head">Area</div>
+              {compareIds.map((id) => { const l = listings.find((x) => x.id === id)!; return <div key={id}>{l.locality}, {l.city}</div>; })}
+              <div className="cmp-head">Price</div>
+              {compareIds.map((id) => { const l = listings.find((x) => x.id === id)!; return <div key={id}><strong>{priceLabel(l)}</strong> · indicative</div>; })}
+              <div className="cmp-head">Configuration</div>
+              {compareIds.map((id) => { const l = listings.find((x) => x.id === id)!; return <div key={id}>{l.config || 'On request'}</div>; })}
+              <div className="cmp-head">Area size</div>
+              {compareIds.map((id) => { const l = listings.find((x) => x.id === id)!; return <div key={id}>{l.areaText || 'On request'}</div>; })}
+              <div className="cmp-head">Total Project Area</div>
+              {compareIds.map((id) => { const l = listings.find((x) => x.id === id)!; return <div key={id}>{l.projectAreaDisplay || (l.projectAreaAcres ? `${l.projectAreaAcres} acres` : 'On request')}</div>; })}
+              <div className="cmp-head">Status</div>
+              {compareIds.map((id) => { const l = listings.find((x) => x.id === id)!; return <div key={id}>{l.status}</div>; })}
+              <div className="cmp-head">RERA</div>
+              {compareIds.map((id) => { const l = listings.find((x) => x.id === id)!; return <div key={id}>{l.rera || 'On request'}</div>; })}
+              <div className="cmp-head"></div>
+              {compareIds.map((id) => { const l = listings.find((x) => x.id === id)!; return <div key={id}><button className="btn terra" onClick={() => setEnquiry({ open: true, listing: l, kind: 'Get in Touch' })}>Get in Touch</button></div>; })}
+            </div>
+          )}
+          <p><button className="chip" onClick={() => setCompareIds([])}>Clear comparison</button></p>
+        </section>
+      )}
 
       {view === 'admin' && isAdmin && (
         <AdminView
@@ -382,6 +471,10 @@ export default function Home() {
           onDelete={deleteListing}
           onAdd={() => { setEditing(null); setEditorOpen(true); }}
           onStory={setStory} storyId={storyId}
+          imgOverrides={imgOverrides} onImgOverride={(slot, url) => setImgOverrides((o) => ({ ...o, [slot]: url }))}
+          onResetImages={() => setImgOverrides({})}
+          onSaveHeadline={saveHeadline} headline={settings?.hero_headline || 'Find Properties in Chhattisgarh'}
+          layoutToggles={layoutToggles} onLayoutToggle={(k) => setLayoutToggles((t) => ({ ...t, [k]: !t[k] }))}
           onEnquiryDone={async (id) => { if (supabase) { await supabase.from('enquiries').update({ status: 'Done' }).eq('id', id); loadAdminData(); } }}
         />
       )}
@@ -452,6 +545,44 @@ export default function Home() {
         />
       )}
 
+      {cityOpen && (
+        <div className="sheet" role="dialog" aria-label="Choose city" onClick={() => setCityOpen(false)}>
+          <div className="glass shine" onClick={(e) => e.stopPropagation()} style={{ padding: 20 }}>
+            <h2 className="serif" style={{ marginTop: 0 }}>Choose city</h2>
+            <p className="small muted">Raipur is shown by default.</p>
+            {[...CITIES, 'All Chhattisgarh'].map((c) => (
+              <button key={c} className={'chip' + (city === c ? ' on' : '')} onClick={() => { setCity(c); setCityOpen(false); }} style={{ display: 'block', width: '100%', textAlign: 'left', marginBottom: 8 }}>{c} · {cityCounts(c)} properties</button>
+            ))}
+            <p><button className="btn" onClick={() => { setCity('Raipur'); setCityOpen(false); }}>Reset to Raipur</button> <button className="btn ghost" onClick={() => setCityOpen(false)}>Close</button></p>
+          </div>
+        </div>
+      )}
+
+      {!sharedMode && compareIds.length > 0 && (
+        <div className="glass compare-tray">
+          <span><strong>Compare ({compareIds.length}/3)</strong></span>
+          <button className="btn" onClick={() => setView('compare')}>View comparison</button>
+          <button className="chip" onClick={() => setCompareIds([])}>Clear</button>
+        </div>
+      )}
+
+      {!sharedMode && (
+        <nav className="bottomnav" aria-label="Main navigation">
+          {([
+            { v: 'home' as View, label: 'Home', ico: '⌂', raised: true },
+            { v: 'Residential' as View, label: 'Residential', ico: '▦' },
+            { v: 'Commercial' as View, label: 'Commercial', ico: '▤' },
+            { v: 'Industrial' as View, label: 'Industrial', ico: '⚒' },
+            { v: 'insights' as View, label: 'Insights', ico: '◈' },
+            { v: 'map' as View, label: 'Map', ico: '◎' },
+            { v: 'favourites' as View, label: 'Favourites', ico: '♥' },
+          ]).map((n) => (
+            <button key={n.v} className={(view === n.v ? 'on ' : '') + (n.raised ? 'home-raised' : '')} onClick={() => setView(n.v)}><span className="nav-ico">{n.ico}</span>{n.label}</button>
+          ))}
+          {isAdmin && <button className={view === 'admin' ? 'on' : ''} onClick={() => { setView('admin'); loadAdminData(); }}><span className="nav-ico">✦</span>Admin</button>}
+        </nav>
+      )}
+
       <footer className="glass" style={{ marginTop: 28, padding: 16, textAlign: 'center' }}>
         <p className="serif" style={{ margin: '0 0 6px' }}>Nest Group — Chhattisgarh</p>
         <p className="small muted" style={{ margin: '0 0 10px' }}>Prices are indicative. Verify RERA and registered prices. Representative images unless stated otherwise.</p>
@@ -462,9 +593,10 @@ export default function Home() {
     </div>
   );
 }
-function ListingCard({ l, favs, setFavs, onOpen, onShare, onEnquire, isAdmin, onEdit, onDelete }: {
+function ListingCard({ l, favs, setFavs, onOpen, onShare, onEnquire, isAdmin, onEdit, onDelete, comparing, onCompare }: {
   l: Listing; favs: string[]; setFavs: (f: string[]) => void; onOpen: (l: Listing) => void; onShare: (l: Listing) => void;
   onEnquire: () => void; isAdmin: boolean; onEdit: () => void; onDelete: () => void;
+  comparing: boolean; onCompare: () => void;
 }) {
   const fav = favs.includes(l.id);
   return (
@@ -472,35 +604,33 @@ function ListingCard({ l, favs, setFavs, onOpen, onShare, onEnquire, isAdmin, on
       <img className="cover" src={imageFor(l)} alt={`${l.name} — representative image`} onClick={() => onOpen(l)} style={{ cursor: 'pointer' }} loading="lazy" />
       <div style={{ padding: 13 }}>
         <h3 style={{ margin: '0 0 4px', fontSize: 18 }} onClick={() => onOpen(l)}>{l.name}</h3>
-        <p className="muted small" style={{ margin: '0 0 6px' }}>{l.locality}, {l.city} · {devName(l.dev)}</p>
+        <p className="muted small" style={{ margin: '0 0 6px' }}>{l.locality}, {l.city}</p>
         <p style={{ margin: '0 0 6px', fontWeight: 800 }}>{priceLabel(l)} <span className="muted small" style={{ fontWeight: 400 }}>· indicative</span></p>
         <p className="small muted" style={{ margin: '0 0 10px' }}>{l.config || l.type}{l.bhk?.length ? ` · ${l.bhk.join(', ')} BHK` : ''}{l.areaText ? ` · ${l.areaText}` : ''}</p>
-        {l.rera && <p className="small muted" style={{ margin: '0 0 10px' }}>RERA: {l.rera}</p>}
-        <div style={{ display: 'flex', gap: 8 }}>
-          <button className="btn" style={{ flex: 1 }} onClick={() => onOpen(l)}>View Property</button>
+        <div className="card-actions">
+          <button className="btn" onClick={() => onOpen(l)}>View Property</button>
           <button className="btn ghost" onClick={() => onShare(l)}>Share</button>
-          <button className="btn ghost" aria-label="Favourite" onClick={() => setFavs(fav ? favs.filter((x) => x !== l.id) : [...favs, l.id])}>{fav ? '♥' : '♡'}</button>
+          <button className="btn ghost heart" aria-label="Favourite" onClick={() => setFavs(fav ? favs.filter((x) => x !== l.id) : [...favs, l.id])}>{fav ? '♥' : '♡'}</button>
         </div>
-        <p style={{ marginTop: 10 }}><button className="btn terra" style={{ width: '100%' }} onClick={onEnquire}>Get in Touch</button></p>
-        {isAdmin && (
-          <div style={{ display: 'flex', gap: 8 }}>
-            <button className="chip" onClick={onEdit}>Edit</button>
-            <button className="chip" onClick={onDelete}>Delete</button>
-          </div>
-        )}
+        <button className="btn terra card-foot-cta" onClick={onEnquire}>Get in Touch</button>
+        <div style={{ display: 'flex', gap: 8, marginTop: 8, flexWrap: 'wrap' }}>
+          <button className="chip" onClick={onCompare}>{comparing ? '✓ In comparison' : '+ Compare'}</button>
+          {isAdmin && (<><button className="chip" onClick={onEdit}>Edit</button><button className="chip" onClick={onDelete}>Delete</button></>)}
+        </div>
       </div>
     </article>
   );
 }
 
 function DetailSheet({ l, similar, shared, onClose, onOpen, onShare, onEnquire, isAdmin, onEdit, onDelete, userName, userPhone, userEmail }: {
-  l: Listing; similar: Listing[]; shared: boolean; onClose: () => void; onOpen: (l: Listing) => void; onShare: (l: Listing) => void;
+  l: Listing; similar: { listing: Listing; reasons: string[] }[]; shared: boolean; onClose: () => void; onOpen: (l: Listing) => void; onShare: (l: Listing) => void;
   onEnquire: (kind: string) => void; isAdmin: boolean; onEdit: () => void; onDelete: () => void;
   userName: string; userPhone: string; userEmail: string;
 }) {
   const [big, setBig] = useState<string | null>(null);
   const gallery = galleryFor(l);
   const emi = l.priceMin ? Math.round((l.priceMin * 100000 * 0.8 * (8.5 / 1200) * Math.pow(1 + 8.5 / 1200, 240)) / (Math.pow(1 + 8.5 / 1200, 240) - 1)) : null;
+  const isPdf = (u: string) => /\.pdf(\?|$)/i.test(u);
   return (
     <div className="sheet" onClick={onClose}>
       <div onClick={(e) => e.stopPropagation()} style={{ maxWidth: 760 }}>
@@ -508,25 +638,52 @@ function DetailSheet({ l, similar, shared, onClose, onOpen, onShare, onEnquire, 
         <h2 className="serif">{l.name}</h2>
         <p className="muted">{l.locality}, {l.city} · {devName(l.dev)} · {l.sector} · {l.type}</p>
         <p style={{ fontWeight: 800, fontSize: 20 }}>{priceLabel(l)} <span className="muted small">· indicative</span></p>
-        {gallery.map((src, i) => (
-          <img key={i} src={src} alt={`${l.name} photo ${i + 1} — representative image`} style={{ borderRadius: 14, marginBottom: 8, cursor: 'zoom-in' }} onClick={() => setBig(src)} />
-        ))}
-        {big && <div className="sheet" onClick={() => setBig(null)}><div><img src={big} alt="Enlarged property" /><p><button className="btn" onClick={() => setBig(null)}>Close</button></p></div></div>}
+        {gallery[0] && <img src={gallery[0]} alt={`${l.name} — representative image`} style={{ borderRadius: 16, cursor: 'zoom-in', width: '100%', maxHeight: 340, objectFit: 'cover' }} onClick={() => setBig(gallery[0])} />}
+        {big && <div className="sheet" onClick={() => setBig(null)}><div><img src={big} alt="Enlarged property" /><p><button className="btn" onClick={() => setBig(null)}>Close</button> <a className="btn ghost" href={big} target="_blank" rel="noreferrer" download>Download</a></p></div></div>}
+        <div className="spec-tiles">
+          <div className="glass spec-tile"><div className="spec-k">Configuration</div><div className="spec-v">{l.config || 'On request'}</div></div>
+          <div className="glass spec-tile"><div className="spec-k">Area</div><div className="spec-v">{l.areaText || 'On request'}</div></div>
+          <div className="glass spec-tile"><div className="spec-k">Status</div><div className="spec-v">{l.status}</div></div>
+          <div className="glass spec-tile"><div className="spec-k">Total Project Area</div><div className="spec-v">{l.projectAreaDisplay || (l.projectAreaAcres ? `${l.projectAreaAcres} acres` : 'On request')}</div></div>
+          {l.rera && <div className="glass spec-tile"><div className="spec-k">RERA</div><div className="spec-v">{l.rera}</div></div>}
+        </div>
         <p>{l.about}</p>
-        <p className="small"><strong>Configuration:</strong> {l.config || 'On request'} · <strong>Area:</strong> {l.areaText || 'On request'} · <strong>Status:</strong> {l.status}</p>
-        {l.rera && <p className="small"><strong>RERA:</strong> {l.rera}</p>}
-        {(l.projectAreaAcres || l.projectAreaDisplay) && <p className="small"><strong>Total Project Area:</strong> {l.projectAreaDisplay || `${l.projectAreaAcres} acres`}</p>}
         {l.amenities?.length > 0 && <p className="small"><strong>Amenities:</strong> {l.amenities.join(', ')}</p>}
         {emi && <p className="small"><strong>Indicative EMI (80% loan, 8.5%, 20 yrs):</strong> ₹{emi.toLocaleString('en-IN')}/month — estimate only.</p>}
+
         <h3 className="serif">Gallery</h3>
-        {gallery.length ? <p className="small muted">Tap any photo to zoom. Representative images.</p> : <p className="small muted">Photos on request — Get in Touch.</p>}
+        {gallery.length > 1 ? (
+          <div className="detail-gallery">
+            {gallery.slice(1).map((src, i) => <img key={i} src={src} alt={`${l.name} photo ${i + 2} — representative image`} onClick={() => setBig(src)} loading="lazy" />)}
+          </div>
+        ) : <p className="small muted">{gallery.length ? 'Tap the photo above to zoom. Representative images.' : 'Photos on request — Get in Touch.'}</p>}
+
         <h3 className="serif">Floor Plan</h3>
-        {l.floorPlans?.length ? l.floorPlans.map((f, i) => <p key={i}><a href={f.url} target="_blank" rel="noreferrer">{f.label || 'Floor plan'} — View / Download</a></p>) : <p className="small muted">Floor plan on request — Get in Touch.</p>}
+        {l.floorPlans?.length ? l.floorPlans.map((f, i) => (
+          <div key={i} className="glass plan-card">
+            <strong>{f.label || `Floor plan ${i + 1}`}</strong>
+            {!isPdf(f.url) && <img src={f.url} alt={f.label || 'Floor plan'} onClick={() => setBig(f.url)} loading="lazy" style={{ marginTop: 8 }} />}
+            <p style={{ marginBottom: 0 }}><a href={f.url} target="_blank" rel="noreferrer">View</a> · <a href={f.url} download>Download</a></p>
+          </div>
+        )) : <p className="small muted">Floor plan on request — Get in Touch.</p>}
+
         <h3 className="serif">Master Plan</h3>
-        {l.masterPlan ? <p><a href={l.masterPlan.url} target="_blank" rel="noreferrer">{l.masterPlan.caption || 'Master plan'} — View / Download</a></p> : <p className="small muted">Master plan on request — Get in Touch.</p>}
+        {l.masterPlan ? (
+          <div className="glass master-plan" style={{ padding: 12 }}>
+            {!isPdf(l.masterPlan.url) && <img src={l.masterPlan.url} alt={l.masterPlan.caption || 'Master plan'} onClick={() => setBig(l.masterPlan.url)} loading="lazy" />}
+            <p style={{ marginBottom: 0 }}><strong>{l.masterPlan.caption || 'Master plan'}</strong> · <a href={l.masterPlan.url} target="_blank" rel="noreferrer">View</a> · <a href={l.masterPlan.url} download>Download</a></p>
+          </div>
+        ) : <p className="small muted">Master plan on request — Get in Touch.</p>}
+
         <h3 className="serif">Brochure</h3>
-        {l.brochureUrl ? <p><a href={l.brochureUrl} target="_blank" rel="noreferrer">{l.brochureTitle || 'Brochure'} — View / Download</a></p> : <p className="small muted">Brochure on request — Get in Touch.</p>}
-        <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+        {l.brochureUrl ? (
+          <div className="glass" style={{ padding: 12 }}>
+            <strong>{l.brochureTitle || 'Brochure'}</strong>
+            <p style={{ marginBottom: 0 }}><a href={l.brochureUrl} target="_blank" rel="noreferrer">View</a> · <a href={l.brochureUrl} download>Download</a></p>
+          </div>
+        ) : <p className="small muted">Brochure on request — Get in Touch.</p>}
+
+        <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginTop: 16 }}>
           <button className="btn terra" onClick={() => onEnquire('Get in Touch')}>Get in Touch</button>
           <button className="btn" onClick={() => onEnquire('Schedule a Visit')}>Schedule a Visit</button>
           <button className="btn ghost" onClick={() => onShare(l)}>Share</button>
@@ -535,10 +692,10 @@ function DetailSheet({ l, similar, shared, onClose, onOpen, onShare, onEnquire, 
         {!shared && <p className="small muted">Signed in as {userName || userEmail || 'guest'}{userPhone ? ` · ${userPhone}` : ''}.</p>}
         <h3 className="serif">Similar Projects</h3>
         {similar.length === 0 && <p className="muted small">No similar projects found.</p>}
-        <div className="grid">{similar.map((s) => (
+        <div className="grid">{similar.map(({ listing: s, reasons }) => (
           <article key={s.id} className="card" onClick={() => onOpen(s)} style={{ cursor: 'pointer' }}>
             <img className="cover" src={imageFor(s)} alt={s.name} style={{ height: 130 }} />
-            <div style={{ padding: 10 }}><strong>{s.name}</strong><p className="small muted">{s.locality}, {s.city} · {priceLabel(s)}</p><span className="tag">Same sector · Similar area/price</span></div>
+            <div style={{ padding: 10 }}><strong>{s.name}</strong><p className="small muted">{s.locality}, {s.city} · {priceLabel(s)}</p>{reasons.map((r) => <span key={r} className="reason-chip">{r}</span>)}</div>
           </article>
         ))}</div>
       </div>
@@ -546,7 +703,7 @@ function DetailSheet({ l, similar, shared, onClose, onOpen, onShare, onEnquire, 
   );
 }
 
-function InsightsView({ listings, onOpen }: { listings: Listing[]; onOpen: (l: Listing) => void }) {
+function InsightsView({ listings, onOpen, headerImg }: { listings: Listing[]; onOpen: (l: Listing) => void; headerImg: string }) {
   const [loan, setLoan] = useState(40); const [rate, setRate] = useState(8.5); const [years, setYears] = useState(20);
   const [price, setPrice] = useState(50); const [rent, setRent] = useState(15000); const [costs, setCosts] = useState(20000);
   const [total, setTotal] = useState(50); const [area, setArea] = useState(1200);
@@ -555,6 +712,7 @@ function InsightsView({ listings, onOpen }: { listings: Listing[]; onOpen: (l: L
   const maxV = Math.max(...KACHNA_YOY.map((d) => d.v));
   return (
     <section>
+      {headerImg && <div className="sector-cover" style={{ height: 150 }}><img src={headerImg} alt="Chhattisgarh property market — representative image" /><span className="sector-cover-label">Insights</span></div>}
       <h1 className="serif">Insights</h1>
       <p className="muted small">Sources: MagicBricks · ghar.tv · CG RERA. Asking-price trackers differ by method. Past appreciation is not a promise of future returns.</p>
       <h2 className="serif">Kachna Road — YoY (₹/sq ft)</h2>
@@ -602,13 +760,37 @@ function InsightsView({ listings, onOpen }: { listings: Listing[]; onOpen: (l: L
   );
 }
 
-function AdminView({ listings, enquiries, profiles, profile, onRefresh, onEdit, onDelete, onAdd, onStory, storyId, onEnquiryDone }: {
+function AdminView({ listings, enquiries, profiles, profile, onRefresh, onEdit, onDelete, onAdd, onStory, storyId, onEnquiryDone, imgOverrides, onImgOverride, onResetImages, onSaveHeadline, headline, layoutToggles, onLayoutToggle }: {
   listings: Listing[]; enquiries: Enquiry[]; profiles: Profile[]; profile: Profile | null;
   onRefresh: () => void; onEdit: (l: Listing) => void; onDelete: (id: string) => void; onAdd: () => void;
   onStory: (id: string | null) => void; storyId: string | null; onEnquiryDone: (id: string) => void;
+  imgOverrides: Record<string, string>; onImgOverride: (slot: string, url: string) => void; onResetImages: () => void;
+  onSaveHeadline: (h: string) => void; headline: string;
+  layoutToggles: { showCollections: boolean; showDivisions: boolean; compactCards: boolean }; onLayoutToggle: (k: 'showCollections' | 'showDivisions' | 'compactCards') => void;
 }) {
-  const [tab, setTab] = useState<'overview' | 'listings' | 'enquiries' | 'users' | 'story'>('overview');
+  const [tab, setTab] = useState<'overview' | 'listings' | 'enquiries' | 'users' | 'story' | 'appearance'>('overview');
   const [q, setQ] = useState('');
+  const [headlineDraft, setHeadlineDraft] = useState(headline);
+  const [slotMsg, setSlotMsg] = useState('');
+  const SLOTS: { key: string; label: string }[] = [
+    { key: 'hero', label: 'Hero banner' }, { key: 'story', label: 'Story / sub-banner' },
+    { key: 'col-villas', label: 'Category tile — Luxury Villas' }, { key: 'col-plots', label: 'Category tile — Residential Plots' },
+    { key: 'col-penthouses', label: 'Category tile — Sky Penthouses' }, { key: 'col-offices', label: 'Category tile — Modern Offices' },
+    { key: 'col-warehouses', label: 'Category tile — Large Warehouses' },
+    { key: 'sector-Residential', label: 'Sector cover — Residential' }, { key: 'sector-Commercial', label: 'Sector cover — Commercial' },
+    { key: 'sector-Industrial', label: 'Sector cover — Industrial' },
+    { key: 'insights', label: 'Insights header' }, { key: 'logo', label: 'Logo' },
+  ];
+  async function uploadSlot(file: File, slot: string) {
+    if (!supabase) { setSlotMsg('Uploads need Supabase configured.'); return; }
+    setSlotMsg('Uploading…');
+    const path = `site/${slot}/${Date.now()}-${file.name.replace(/[^A-Za-z0-9._-]/g, '_')}`;
+    const { error } = await supabase.storage.from('property-media').upload(path, file, { upsert: true });
+    if (error) { setSlotMsg('Upload failed: ' + error.message); return; }
+    const { data } = supabase.storage.from('property-media').getPublicUrl(path);
+    onImgOverride(slot, data.publicUrl);
+    setSlotMsg('Image updated.');
+  }
   const shown = listings.filter((l) => !q || [l.name, l.locality, l.city].join(' ').toLowerCase().includes(q.toLowerCase()));
   return (
     <section>
@@ -622,9 +804,37 @@ function AdminView({ listings, enquiries, profiles, profile, onRefresh, onEdit, 
         <button className="btn" onClick={onAdd}>+ Add Property</button>
       </div>
       <div style={{ display: 'flex', gap: 8, marginTop: 12, flexWrap: 'wrap' }}>
-        {(['overview', 'listings', 'enquiries', 'users', 'story'] as const).map((t) => <button key={t} className={'chip' + (tab === t ? ' on' : '')} onClick={() => setTab(t)}>{t === 'users' ? 'Active Users' : t[0].toUpperCase() + t.slice(1)}</button>)}
+        {(['overview', 'listings', 'enquiries', 'users', 'story', 'appearance'] as const).map((t) => <button key={t} className={'chip' + (tab === t ? ' on' : '')} onClick={() => setTab(t)}>{t === 'users' ? 'Active Users' : t === 'appearance' ? 'Site Dashboard' : t[0].toUpperCase() + t.slice(1)}</button>)}
       </div>
-      {tab === 'overview' && <p style={{ marginTop: 14 }}>Use Listings to add, edit or delete properties; Enquiries for the shared inbox; Active Users for every viewer/admin who has signed in (from the shared profiles table); Story to pick the Story of the Week banner property.</p>}
+      {tab === 'overview' && <p style={{ marginTop: 14 }}>Use Listings to add, edit or delete properties; Enquiries for the shared inbox; Active Users for every viewer/admin who has signed in (from the shared profiles table); Story to pick the Story of the Week banner property; Site Dashboard to change the banner, category and sector images, headline and layout.</p>}
+      {tab === 'appearance' && (
+        <div style={{ marginTop: 14 }}>
+          <p className="small muted">Site appearance. The headline saves to the shared database for everyone. Images are previewed here, uploaded to shared storage (property-media) or set by URL, and applied on this device — use Reset to return to the designed defaults. No new database fields are used.</p>
+          <label>Hero headline (shared)</label>
+          <input value={headlineDraft} onChange={(e) => setHeadlineDraft(e.target.value)} />
+          <p><button className="btn" onClick={() => onSaveHeadline(headlineDraft)}>Save headline</button></p>
+          <h3 className="serif">Layout</h3>
+          {([['showCollections', 'Show Collections row'], ['showDivisions', 'Show Divisions section'], ['compactCards', 'Compact cards']] as const).map(([k, label]) => (
+            <label key={k} style={{ display: 'flex', gap: 8, alignItems: 'center', textTransform: 'none', letterSpacing: 0, fontSize: 14, color: 'var(--ink)' }}>
+              <input type="checkbox" checked={layoutToggles[k]} onChange={() => onLayoutToggle(k)} style={{ width: 'auto' }} />{label}
+            </label>
+          ))}
+          <h3 className="serif">Images</h3>
+          {slotMsg && <p className="small">{slotMsg}</p>}
+          <p><button className="chip" onClick={() => { onResetImages(); setSlotMsg('Reset to designed defaults.'); }}>Reset all images</button></p>
+          {SLOTS.map((slot) => (
+            <div key={slot.key} className="glass" style={{ padding: 12, marginTop: 8 }}>
+              <strong>{slot.label}</strong>
+              {imgOverrides[slot.key] && <img src={imgOverrides[slot.key]} alt="" style={{ width: '100%', height: 90, objectFit: 'cover', borderRadius: 10, marginTop: 8 }} />}
+              <label>Image URL</label>
+              <input defaultValue={imgOverrides[slot.key] || ''} placeholder="https://… (leave blank to reset)" onBlur={(e) => onImgOverride(slot.key, e.target.value.trim())} />
+              <label>Or upload</label>
+              <input type="file" accept="image/*" onChange={(e) => { const f = e.target.files?.[0]; if (f) uploadSlot(f, slot.key); }} />
+              <p><button className="chip" onClick={() => onImgOverride(slot.key, '')}>Reset this image</button></p>
+            </div>
+          ))}
+        </div>
+      )}
       {tab === 'listings' && (
         <div style={{ marginTop: 14 }}>
           <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search listings…" />
