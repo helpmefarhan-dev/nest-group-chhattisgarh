@@ -315,6 +315,9 @@ select.sortsel option{color:#111}
   padding:10px 18px calc(22px + env(safe-area-inset-bottom));box-shadow:0 -20px 54px rgba(18,53,36,.24), inset 0 1px 0 rgba(255,255,255,1), inset 0 0 26px rgba(255,255,255,.3);
 }
 .sheet-modal.open{display:block;animation:sheetUp .3s cubic-bezier(.32,.9,.35,1)}
+/* Public copies (share link / hosted site): owner setup & reset never render */
+body.public-copy #liSetupWrap,body.public-copy #liResetWrap,body.public-copy #liOwnerHint{display:none!important}
+body.public-copy #setupSheet,body.public-copy #ownerSheet{display:none!important}
 @keyframes sheetUp{from{transform:translateY(46px);opacity:.4}to{transform:translateY(0);opacity:1}}
 @media(min-width:760px){.sheet-modal{left:50%;right:auto;width:640px;margin-left:-320px}}
 .drag-handle{width:46px;height:5px;border-radius:99px;background:rgba(90,130,100,.35);margin:2px auto 14px}
@@ -2308,6 +2311,30 @@ if(footerProfileEl) footerProfileEl.addEventListener('click', openProfile);
    quickly), the password is stored only as a salted SHA-256 hash in
    this browser, and Admin IDs are random values whose last character
    is a checksum of the rest, so an ID validates with no secret. */
+/* ---- Public-copy gate ----
+   The same page is served in two places: the owner's private panel
+   copy (opened from his own Muse) and public-facing copies — the
+   muse.ai share link (any /s/… address) and the hosted site on
+   Vercel (*.vercel.app). On public copies there is NO way to create
+   or reset an owner login: the sign-in sheet shows no setup button
+   and no reset option, the logo 5-tap setup is disabled, and the
+   setup / owner-options sheets can never open. Sign-in there only
+   accepts a login that already exists on that device and rejects
+   everyone else with "Not recognised on this device". The full
+   setup, reset and logo-tap owner setup keep working only on the
+   private panel copy, whose address matches none of the public
+   patterns below. No credential is stored in the page either way. */
+var PUBLIC_COPY = (function(){
+  try{
+    var h = String(location.hostname || '').toLowerCase();
+    var p = String(location.pathname || '');
+    if(/(^|\.)vercel\.app$/.test(h)) return true;
+    if(h === 'muse.ai' || h === 'www.muse.ai') return true;
+    if(/^\/s(\/|$)/.test(p)) return true;
+    return false;
+  }catch(e){ return false; }
+})();
+if(PUBLIC_COPY){ try{ document.body.classList.add('public-copy'); }catch(e){} }
 var AUTH_KEY = 'nestgroup_auth_v2';
 var SESSION_KEY = 'nestgroup_admin_session_v1';
 try{ localStorage.removeItem('nestgroup_access_v1'); localStorage.removeItem('nestgroup_unlock_v1'); }catch(e){}
@@ -2450,12 +2477,12 @@ function openAdminLogin(after){
   loginReturn = after || null;
   setLoginTab(loginTab);
   var setupWrap = $('#liSetupWrap');
-  if(setupWrap) setupWrap.style.display = AUTH.superadmin ? 'none' : '';
+  if(setupWrap) setupWrap.style.display = (!PUBLIC_COPY && !AUTH.superadmin) ? '' : 'none';
   var resetWrap = $('#liResetWrap');
-  if(resetWrap) resetWrap.style.display = AUTH.superadmin ? '' : 'none';
+  if(resetWrap) resetWrap.style.display = (!PUBLIC_COPY && AUTH.superadmin) ? '' : 'none';
   var ownerHint = $('#liOwnerHint');
   if(ownerHint){
-    if(AUTH.superadmin){
+    if(AUTH.superadmin && !PUBLIC_COPY){
       ownerHint.textContent = 'Forgot your password? Use the reset option below — it clears the owner login stored on this device so you can set a fresh one right away.';
       ownerHint.style.display = '';
     } else {
@@ -2500,7 +2527,7 @@ function submitAdminLogin(){
     if(user.toLowerCase() !== AUTH.superadmin.user.toLowerCase()){ loginFail('Not recognised on this device'); return; }
     sha256Hex(AUTH.superadmin.salt + '::' + pass).then(function(h){
       if(h === AUTH.superadmin.hash) completeLogin({ role:'Superadmin', name:AUTH.superadmin.user });
-      else loginFail('Username or password not recognised');
+      else loginFail(PUBLIC_COPY ? 'Not recognised on this device' : 'Username or password not recognised');
     });
     return;
   }
@@ -2508,11 +2535,12 @@ function submitAdminLogin(){
   var rawId = ($('#li_adminid').value || '').trim();
   if(!name || !rawId){ loginError('Enter your name and Admin ID.'); return; }
   var idNorm = parseAdminId(rawId);
-  if(!idNorm){ loginFail('Name or Admin ID not recognised'); return; }
+  var notRecMsg = PUBLIC_COPY ? 'Not recognised on this device' : 'Name or Admin ID not recognised';
+  if(!idNorm){ loginFail(notRecMsg); return; }
   var rec = findAdmin(idNorm);
-  if(!rec){ loginFail('Name or Admin ID not recognised'); return; }
+  if(!rec){ loginFail(notRecMsg); return; }
   if(!rec.active){ loginError('Access revoked — this Admin ID is no longer active.'); return; }
-  if(rec.name.toLowerCase() !== name.toLowerCase()){ loginFail('Name or Admin ID not recognised'); return; }
+  if(rec.name.toLowerCase() !== name.toLowerCase()){ loginFail(notRecMsg); return; }
   completeLogin({ role:'Admin', name:rec.name, adminId:rec.id });
 }
 function signOut(){
@@ -2527,6 +2555,7 @@ function signOut(){
 /* ---- Hidden Superadmin setup (header logo × 5 taps, owner only) ---- */
 function setupError(msg){ var e = $('#suError'); if(!e) return; e.style.display = msg ? '' : 'none'; e.textContent = msg || ''; }
 function openSuperSetup(){
+  if(PUBLIC_COPY) return; /* owner setup exists only on the private panel copy */
   if(AUTH.superadmin) return;
   ['su_user','su_pass','su_pass2'].forEach(function(id){ var el = document.getElementById(id); if(el) el.value = ''; });
   setupError('');
@@ -2534,6 +2563,7 @@ function openSuperSetup(){
   setTimeout(function(){ var i = $('#su_user'); if(i) i.focus(); }, 90);
 }
 function submitSuperSetup(){
+  if(PUBLIC_COPY) return; /* no Superadmin can be created from a public copy */
   var user = ($('#su_user').value || '').trim();
   var p1 = $('#su_pass').value || '', p2 = $('#su_pass2').value || '';
   if(user.length < 3){ setupError('Choose a username of at least 3 characters.'); return; }
@@ -2559,11 +2589,13 @@ function submitSuperSetup(){
    cleared from this hidden sheet and a fresh login set up at once.
    Listings and site content live in a separate store and are kept. */
 function openOwnerSheet(){
+  if(PUBLIC_COPY) return; /* owner options / reset exist only on the private panel copy */
   var c = $('#ownerResetConfirm'); if(c) c.style.display = 'none';
   var b = $('#ownerResetBtn'); if(b) b.style.display = '';
   openSheet('ownerSheet');
 }
 function resetOwnerLogin(){
+  if(PUBLIC_COPY) return; /* the owner login can never be reset from a public copy */
   AUTH = { superadmin:null, admins:[], fails:0, lockUntil:0 }; saveAuth();
   SESSION = null; saveSession();
   closeSheets();
@@ -4239,7 +4271,7 @@ $('#brandHome').addEventListener('click', function(){
   var now = Date.now();
   logoTaps = logoTaps.filter(function(t){ return now - t < 4000; });
   logoTaps.push(now);
-  if(logoTaps.length >= 5){
+  if(!PUBLIC_COPY && logoTaps.length >= 5){
     logoTaps = [];
     if(!AUTH.superadmin){ openSuperSetup(); return; }
     if(isAdminSession()){ showView('admin'); return; }
@@ -4627,7 +4659,7 @@ window.addEventListener('hashchange', function(){
 });
 </script>
 <script>
-(function(){var m=window.__NEST_IMG||{};document.querySelectorAll('img').forEach(function(e){var s=e.getAttribute('src');if(s&&m[s])e.src=m[s];var ss=e.getAttribute('srcset');if(ss){e.srcset=ss.split(',').map(function(p){var u=p.trim().split(' ')[0];return m[u]?p.replace(u,m[u]):p;}).join(',');}});document.querySelectorAll('[style]').forEach(function(e){var st=e.getAttribute('style');if(!st)return;Object.keys(m).forEach(function(k){st=st.split(k).join(m[k]);});e.setAttribute('style',st);});var st=document.querySelectorAll('style');st.forEach(function(el){var t=el.textContent;Object.keys(m).forEach(function(k){t=t.split(k).join(m[k]);});el.textContent=t;});})();
+(function(){var m=window.__NEST_IMG||{};document.querySelectorAll('img').forEach(function(e){var s=e.getAttribute('src');if(s&&m[s])e.src=m[s];var ss=e.getAttribute('srcset');if(ss){e.srcset=ss.split(',').map(function(p){var u=p.trim().split(' ')[0];return m[u]?p.replace(u,m[u]):p;}).join(',');}});document.querySelectorAll('[style]').forEach(function(e){var st=e.getAttribute('style');if(!st)return;Object.keys(m).forEach(function(k){st=st.split(k).join(m[k]);});e.setAttribute('style',st);});document.querySelectorAll('style').forEach(function(el){var t=el.textContent;Object.keys(m).forEach(function(k){t=t.split(k).join(m[k]);});el.textContent=t;});})();
 </script></body>
 </html>
 html>
