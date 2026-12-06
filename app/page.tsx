@@ -20,6 +20,10 @@ export default function Home() {
   const [dark, setDark] = useState(false);
   const [q, setQ] = useState('');
   const [sectorFilter, setSectorFilter] = useState<string>('All');
+  const [sort, setSort] = useState<'name' | 'priceAsc' | 'priceDesc'>('name');
+  const [benefitIdx, setBenefitIdx] = useState(0);
+  const [planFilter, setPlanFilter] = useState('All');
+  const benefitsRef = useRef<HTMLDivElement>(null);
   const [detail, setDetail] = useState<Listing | null>(null);
   const [sharedMode, setSharedMode] = useState(false);
   const [favs, setFavs] = useState<string[]>(() => { try { return JSON.parse(localStorage.getItem('nestapp_favs') || '[]'); } catch { return []; } });
@@ -174,6 +178,22 @@ export default function Home() {
     return list;
   }, [listings, city, view, sectorFilter, q]);
 
+  const sortedFiltered = useMemo(() => {
+    const arr = [...filtered];
+    if (sort === 'priceAsc') arr.sort((a, b) => (a.priceMin ?? Infinity) - (b.priceMin ?? Infinity));
+    if (sort === 'priceDesc') arr.sort((a, b) => (b.priceMin ?? -1) - (a.priceMin ?? -1));
+    if (sort === 'name') arr.sort((a, b) => a.name.localeCompare(b.name));
+    return arr;
+  }, [filtered, sort]);
+  const planListings = useMemo(() => {
+    if (planFilter === 'All') return listings;
+    if (planFilter === 'Plots') return listings.filter((l) => (l.type || '').includes('Plot') || (l.config || '').toLowerCase().includes('plot'));
+    if (planFilter === 'Offices') return listings.filter((l) => (l.type || '').includes('Office') || (l.config || '').includes('Office'));
+    const bhk = parseInt(planFilter, 10);
+    return listings.filter((l) => (l.bhk || []).includes(bhk));
+  }, [listings, planFilter]);
+  const planPick = planListings[0] || null;
+
   const story = storyId ? listings.find((l) => l.id === storyId) || null : (listings.find((l) => l.featured) || listings[0] || null);
   const HERO_KEY = '05aab6a0';
   const heroImg = siteImg('hero', IMAGE_MAP[HERO_KEY] || '');
@@ -281,10 +301,10 @@ export default function Home() {
 
   return (
     <div className={layoutToggles.compactCards ? 'compact' : ''} style={{ maxWidth: 1080, margin: '0 auto', padding: '12px 14px 140px' }}>
-      <header className="glass" style={{ position: 'sticky', top: 10, zIndex: 40, display: 'flex', gap: 10, alignItems: 'center', padding: '10px 14px', marginBottom: 14 }}>
-        <button onClick={() => { setView('home'); setSharedMode(false); }} style={{ background: 'none', border: 0, cursor: 'pointer', display: 'flex', alignItems: 'center', gap: 8, fontWeight: 800 }}>
-          {imgOverrides['logo'] ? <img src={imgOverrides['logo']} alt="Nest Group logo" style={{ width: 30, height: 30, borderRadius: 10, objectFit: 'cover' }} /> : <span style={{ width: 30, height: 30, borderRadius: 10, background: 'var(--pine)', color: '#F7F3EA', display: 'grid', placeItems: 'center', fontFamily: 'Fraunces,serif' }}>n</span>}
-          NEST GROUP
+      <header className="topbar">
+        <button className="wordmark" onClick={() => { setView('home'); setSharedMode(false); }}>
+          {imgOverrides['logo'] ? <img src={imgOverrides['logo']} alt="Nest Group logo" style={{ width: 32, height: 32, borderRadius: 11, objectFit: 'cover' }} /> : <span className="wordmark-mark">n</span>}
+          NEST&nbsp;GROUP
         </button>
         <span style={{ flex: 1 }} />
         <button className="chip" onClick={() => setDark(!dark)}>{dark ? 'Light' : 'Dark'} mode</button>
@@ -293,6 +313,7 @@ export default function Home() {
         ) : (
           <button className="chip" onClick={() => { setAuthMode('signin'); setAuthErr(''); setAuthMsg(''); setAuthOpen(true); }}>Sign in</button>
         )}
+        <button className="btn terra" style={{ padding: '10px 16px' }} onClick={() => setEnquiry({ open: true, listing: null, kind: 'Get in Touch' })}>Get in Touch</button>
       </header>
 
       {sharedMode && detail && (
@@ -318,11 +339,19 @@ export default function Home() {
 
       {view === 'home' && (
         <section>
-          <div className="hero">
-            <div className="hero-photo">{heroImg && <img src={heroImg} alt="Homes across Chhattisgarh — representative image" />}</div>
-            <div className="hero-sheet">
-              <h1 className="serif" style={{ fontSize: 34, margin: '0 0 6px', fontWeight: 500, letterSpacing: '.02em' }}>{settings?.hero_headline || 'Find Properties in Chhattisgarh'}</h1>
-              <p className="muted" style={{ margin: '0 0 16px' }}>Residential · Commercial · Industrial — one stop for buying, selling, leasing and renting.</p>
+          <div className="hero2">
+            <div className="hero2-photo">{heroImg && <img src={heroImg} alt="Homes across Chhattisgarh — representative image" />}</div>
+            <span className="watermark" aria-hidden="true">NEST</span>
+            <div className="hero2-copy">
+              <span className="status-chip">Chhattisgarh · {listings.length} properties</span>
+              <h1>{settings?.hero_headline || 'Find Properties in Chhattisgarh'}</h1>
+              <p>Residential, commercial and industrial — one stop for buying, selling, leasing and renting across Chhattisgarh.</p>
+              <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                <button className="btn terra" onClick={() => setEnquiry({ open: true, listing: null, kind: 'Get in Touch' })}>Get in Touch</button>
+                <button className="chip" style={{ background: 'rgba(250,246,239,.92)', color: '#2B1D16' }} onClick={() => setView('Residential')}>Browse properties</button>
+              </div>
+            </div>
+            <div className="hero-sheet2">
               <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search locality, project or developer…" aria-label="Search properties" />
               <div style={{ display: 'flex', gap: 8, marginTop: 10, alignItems: 'center', flexWrap: 'wrap' }}>
                 <button className="chip" onClick={() => setCityOpen(true)} aria-haspopup="dialog">City: {city} ▾</button>
@@ -331,23 +360,80 @@ export default function Home() {
             </div>
           </div>
 
-          {story && (
-            <section style={{ marginTop: 22 }}>
-              <h2 className="serif">Story of the Week</h2>
-              <article className="card" onClick={() => setDetail(story)} style={{ cursor: 'pointer' }}>
-                <img className="cover" src={storyImg} alt={`${story.name} — representative image`} style={{ height: 200 }} />
-                <div style={{ padding: 14 }}>
-                  <span className="tag">Featured</span>
-                  <h3 style={{ margin: '8px 0 4px' }}>{story.name}</h3>
-                  <p className="muted small">{story.locality}, {story.city} · {priceLabel(story)} · indicative</p>
+          <section className="section">
+            <span className="eyebrow">Overview</span>
+            <h2>One stop for every<br />kind of property.</h2>
+            <p className="lede">Nest Group brings residential, commercial and industrial property across Chhattisgarh into one place — with Nest Realty, Nest Constructions and Vision Nest behind it.</p>
+            <table className="fact-table"><tbody>
+              <tr><td>Properties listed</td><td>{listings.length}</td></tr>
+              <tr><td>Cities covered</td><td>{CITIES.join(', ')}</td></tr>
+              <tr><td>Sectors</td><td>Residential · Commercial · Industrial</td></tr>
+              <tr><td>In {city}</td><td>{cityCounts(city)} properties</td></tr>
+            </tbody></table>
+          </section>
+
+          <section className="section">
+            <span className="eyebrow">Why Nest Group</span>
+            <h2>Three divisions.<br />One conversation.</h2>
+            <div className="benefits-wrap">
+              <div className="benefits-photo">{(IMAGE_MAP['59eefa4e'] || heroImg) && <img src={IMAGE_MAP['59eefa4e'] || heroImg} alt="Chhattisgarh — representative image" loading="lazy" />}</div>
+              <div className="benefits-row" ref={benefitsRef}>
+                {([
+                  { n: '01', t: 'Nest Realty', d: 'Residential, commercial and industrial property — buying, selling, leasing and renting, guided from first conversation to closure.' },
+                  { n: '02', t: 'Nest Constructions', d: 'Turnkey homes, fit-outs and interiors — built and finished with the same care as the search.' },
+                  { n: '03', t: 'Vision Nest', d: 'Launch marketing, sales and CRM support for developers and builders across Chhattisgarh.' },
+                ]).map((b) => (
+                  <article key={b.n} className="benefit-card">
+                    <div className="benefit-num">{b.n}</div>
+                    <h3 style={{ marginTop: 10 }}>{b.t}</h3>
+                    <p className="muted">{b.d}</p>
+                    <button className="btn terra" onClick={() => setEnquiry({ open: true, listing: null, kind: 'Get in Touch' })}>Get in Touch</button>
+                  </article>
+                ))}
+              </div>
+            </div>
+            <div className="carousel-nav">
+              <button aria-label="Previous" onClick={() => { setBenefitIdx((i) => Math.max(0, i - 1)); benefitsRef.current?.scrollBy({ left: -360, behavior: 'smooth' }); }}>←</button>
+              <button aria-label="Next" onClick={() => { setBenefitIdx((i) => Math.min(2, i + 1)); benefitsRef.current?.scrollBy({ left: 360, behavior: 'smooth' }); }}>→</button>
+              <span className="small muted" style={{ alignSelf: 'center' }}>{String(benefitIdx + 1).padStart(2, '0')} / 03 — swipe or use the arrows</span>
+            </div>
+          </section>
+
+          <section className="section">
+            <span className="eyebrow">Floor-plan explorer</span>
+            <h2>Start with the plan<br />that fits your life.</h2>
+            <div className="plan-explorer">
+              <div className="plan-pills">
+                {['All', '2 BHK', '3 BHK', '4 BHK', 'Plots', 'Offices'].map((t) => (
+                  <button key={t} className={'chip' + (planFilter === t ? ' on' : '')} onClick={() => setPlanFilter(t)}>{t}</button>
+                ))}
+              </div>
+              <div className="plan-stage">
+                {planPick && planPick.floorPlans.length > 0 ? (
+                  <img src={planPick.floorPlans[0].url} alt={planPick.floorPlans[0].label || 'Floor plan'} />
+                ) : (
+                  <div>
+                    <p style={{ fontWeight: 800, fontSize: 18, margin: '0 0 6px' }}>Floor plan on request</p>
+                    <p className="muted" style={{ margin: '0 0 12px' }}>{planPick ? `${planPick.name} — ${planPick.locality}, ${planPick.city}.` : 'No properties match this filter yet.'} Plans are shown only when a project provides one; nothing here is drawn or invented.</p>
+                    <button className="btn terra" onClick={() => setEnquiry({ open: true, listing: planPick, kind: 'Get in Touch' })}>Get in Touch</button>
+                  </div>
+                )}
+              </div>
+              {planPick && (
+                <div className="plan-summary">
+                  <div><div className="big">{planPick.name}</div><div className="muted small">{planPick.locality}, {planPick.city} · {planPick.config || planPick.type}</div></div>
+                  <div><div className="big">{planPick.areaText || 'On request'}</div><div className="muted small">Area size</div></div>
+                  <div><div className="big">{priceLabel(planPick)}</div><div className="muted small">Indicative</div></div>
+                  <button className="btn terra" onClick={() => setDetail(planPick)}>View Property</button>
                 </div>
-              </article>
-            </section>
-          )}
+              )}
+            </div>
+          </section>
 
           {layoutToggles.showCollections && (
           <section style={{ marginTop: 22 }}>
-            <h2 className="serif">Collections</h2>
+            <span className="eyebrow">Collections</span>
+            <h2>Collections</h2>
             <div className="collection-row">
               {COLLECTIONS.map((c) => (
                 <button key={c.label} className="collection-tile" onClick={() => { setQ(c.query); }}>
@@ -359,6 +445,10 @@ export default function Home() {
           </section>
           )}
 
+          <section className="section" style={{ marginTop: 56 }}>
+            <span className="eyebrow">Browse by sector</span>
+            <h2>Every kind of property,<br />in one place.</h2>
+          </section>
           {(['Residential', 'Commercial', 'Industrial'] as const).map((sector) => {
             const preview = listings.filter((l) => l.sector === sector && (city === 'All Chhattisgarh' || l.city === city)).slice(0, 4);
             return (
@@ -368,7 +458,7 @@ export default function Home() {
                   <span className="sector-cover-label">{sector}</span>
                 </div>
                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline' }}>
-                  <h2 className="serif">{sector}</h2>
+                  <h2>{sector}</h2>
                   <button className="chip" onClick={() => setView(sector)}>See all ({listings.filter((l) => l.sector === sector).length})</button>
                 </div>
                 <div className="grid">{preview.map((l) => <ListingCard key={l.id} l={l} favs={favs} setFavs={setFavs} onOpen={setDetail} onShare={shareListing} onEnquire={() => setEnquiry({ open: true, listing: l, kind: 'Get in Touch' })} isAdmin={isAdmin && !sharedMode} onEdit={() => { setEditing(l); setEditorOpen(true); }} onDelete={() => deleteListing(l.id)} comparing={compareIds.includes(l.id)} onCompare={() => toggleCompare(l)} />)}</div>
@@ -377,21 +467,80 @@ export default function Home() {
             );
           })}
 
+          <section className="section">
+            <span className="eyebrow">Location</span>
+            <h2>Across Chhattisgarh,<br />starting in {city}.</h2>
+            <div className="map-panel">
+              <p className="lede" style={{ marginBottom: 0 }}>Pick a city to see what Nest Group lists there. The card below shows a real listing from the city you pick.</p>
+              <div className="map-dots">
+                {[...CITIES, 'All Chhattisgarh'].map((c) => (
+                  <button key={c} className={'map-pin' + (city === c ? ' on' : '')} onClick={() => setCity(c)}>{c} · {cityCounts(c)}</button>
+                ))}
+              </div>
+              {(() => { const pick = listings.find((l) => city === 'All Chhattisgarh' || l.city === city); return pick ? (
+                <article className="map-popup">
+                  <img src={imageFor(pick)} alt={`${pick.name} — representative image`} loading="lazy" />
+                  <div style={{ padding: 14 }}>
+                    <span className="tag">{city}</span>
+                    <h3 style={{ marginTop: 8 }}>{pick.name}</h3>
+                    <p className="muted small">{pick.locality} · {priceLabel(pick)} · indicative</p>
+                    <button className="btn" onClick={() => setDetail(pick)}>View Property</button>
+                  </div>
+                </article>
+              ) : <p className="muted">No listings in {city} yet.</p>; })()}
+            </div>
+          </section>
+
+          <div className="band band-dark" style={{ marginTop: 56 }}>
+            <div style={{ maxWidth: 1080, margin: '0 auto', padding: '0 14px' }}>
+              <span className="eyebrow">At a glance</span>
+              <div className="specs-grid">
+                <div><div className="spec-big">{listings.length}</div><div className="spec-label">Properties listed</div></div>
+                <div><div className="spec-big">{CITIES.length}</div><div className="spec-label">Cities covered</div></div>
+                <div><div className="spec-big">3</div><div className="spec-label">Sectors — Residential, Commercial, Industrial</div></div>
+                <div><div className="spec-big">{cityCounts('Raipur')}</div><div className="spec-label">Properties in Raipur</div></div>
+              </div>
+              <p className="small" style={{ color: 'rgba(245,237,227,.68)', marginTop: 18 }}>Prices are indicative. Verify RERA and registered prices. Representative images unless stated otherwise.</p>
+            </div>
+          </div>
+
+          <section className="section">
+          {story && (
+            <section style={{ marginTop: 0 }}>
+              <span className="eyebrow">Featured</span>
+              <h2>Story of the Week</h2>
+              <article className="card" onClick={() => setDetail(story)} style={{ cursor: 'pointer' }}>
+                <img className="cover" src={storyImg} alt={`${story.name} — representative image`} style={{ height: 200 }} />
+                <div style={{ padding: 14 }}>
+                  <span className="tag">Featured</span>
+                  <h3 style={{ margin: '8px 0 4px' }}>{story.name}</h3>
+                  <p className="muted small">{story.locality}, {story.city} · {priceLabel(story)} · indicative</p>
+                </div>
+              </article>
+            </section>
+          )}
+
+          </section>
+
           {layoutToggles.showDivisions && (
-          <section style={{ marginTop: 24 }} className="glass shine">
-            <div style={{ padding: 16 }}>
-              <h2 className="serif" style={{ marginTop: 0 }}>Divisions</h2>
+          <div className="band band-dark closing" style={{ marginTop: 56 }}>
+            <p className="closing-giant" aria-hidden="true">NEST</p>
+            <div style={{ maxWidth: 1080, margin: '0 auto', padding: '0 14px', position: 'relative' }}>
+              <span className="eyebrow">Start with Nest Group</span>
+              <h2>Find the place<br />that fits.</h2>
+              <p className="lede">Tell Nest Group what you are looking for. One conversation covers Nest Realty, Nest Constructions and Vision Nest.</p>
               <p><strong>Nest Realty</strong> — Residential · Commercial · Industrial &nbsp;·&nbsp; <strong>Nest Constructions</strong> — Turnkey homes · Fit-outs · Interiors &nbsp;·&nbsp; <strong>Vision Nest</strong> — Launch marketing · Sales · CRM</p>
               <button className="btn terra" onClick={() => setEnquiry({ open: true, listing: null, kind: 'Get in Touch' })}>Get in Touch</button>
             </div>
-          </section>
+          </div>
           )}
         </section>
       )}
 
       {(view === 'Residential' || view === 'Commercial' || view === 'Industrial') && (
         <section>
-          <h1 className="serif">{view} in {city}</h1>
+          <span className="eyebrow">{view}</span>
+          <h1>{view} in {city}</h1>
           <p className="muted">{filtered.length} listings · Prices indicative · Representative images unless stated otherwise.</p>
           <div className="sector-cover">
             <img src={siteImg(SECTOR_COVERS[view].slot, IMAGE_MAP[SECTOR_COVERS[view].key] || '')} alt={`${view} — representative image`} loading="lazy" />
@@ -401,16 +550,23 @@ export default function Home() {
             <button className="chip" onClick={() => setCityOpen(true)} aria-haspopup="dialog">City: {city} ▾</button>
             {['All', 'Residential', 'Commercial', 'Industrial'].map((s) => <button key={s} className={'chip' + (sectorFilter === s ? ' on' : '')} onClick={() => setSectorFilter(s)}>{s}</button>)}
             <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search…" style={{ maxWidth: 260 }} />
+            <label style={{ margin: 0 }}>Sort</label>
+            <select value={sort} onChange={(e) => setSort(e.target.value as 'name' | 'priceAsc' | 'priceDesc')} style={{ width: 'auto' }}>
+              <option value="name">Name A–Z</option>
+              <option value="priceAsc">Price: low to high</option>
+              <option value="priceDesc">Price: high to low</option>
+            </select>
           </div>
-          <div className="grid">{filtered.map((l) => <ListingCard key={l.id} l={l} favs={favs} setFavs={setFavs} onOpen={setDetail} onShare={shareListing} onEnquire={() => setEnquiry({ open: true, listing: l, kind: 'Get in Touch' })} isAdmin={isAdmin && !sharedMode} onEdit={() => { setEditing(l); setEditorOpen(true); }} onDelete={() => deleteListing(l.id)} comparing={compareIds.includes(l.id)} onCompare={() => toggleCompare(l)} />)}</div>
-          {filtered.length === 0 && <p className="muted">No listings match. Try another city or clear the search.</p>}
+          <div className="grid">{sortedFiltered.map((l) => <ListingCard key={l.id} l={l} favs={favs} setFavs={setFavs} onOpen={setDetail} onShare={shareListing} onEnquire={() => setEnquiry({ open: true, listing: l, kind: 'Get in Touch' })} isAdmin={isAdmin && !sharedMode} onEdit={() => { setEditing(l); setEditorOpen(true); }} onDelete={() => deleteListing(l.id)} comparing={compareIds.includes(l.id)} onCompare={() => toggleCompare(l)} />)}</div>
+          {sortedFiltered.length === 0 && <p className="muted">No listings match. Try another city or clear the search.</p>}
           {isAdmin && <p><button className="btn" onClick={() => { setEditing(null); setEditorOpen(true); }}>+ Add Property</button></p>}
         </section>
       )}
 
       {view === 'favourites' && (
         <section>
-          <h1 className="serif">Favourites</h1>
+          <span className="eyebrow">Saved</span>
+          <h1>Favourites</h1>
           {favs.length === 0 ? <p className="muted">No favourites yet. Tap the heart on a property to save it on this device.</p> : (
             <div className="grid">{listings.filter((l) => favs.includes(l.id)).map((l) => <ListingCard key={l.id} l={l} favs={favs} setFavs={setFavs} onOpen={setDetail} onShare={shareListing} onEnquire={() => setEnquiry({ open: true, listing: l, kind: 'Get in Touch' })} isAdmin={false} onEdit={() => {}} onDelete={() => {}} comparing={compareIds.includes(l.id)} onCompare={() => toggleCompare(l)} />)}</div>
           )}
@@ -419,7 +575,8 @@ export default function Home() {
 
       {view === 'map' && (
         <section>
-          <h1 className="serif">Map — Chhattisgarh</h1>
+          <span className="eyebrow">Location</span>
+          <h1>Map — Chhattisgarh</h1>
           <p className="muted">List-first map. Pick a city, then an area.</p>
           <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
             <button className="chip" onClick={() => setCityOpen(true)} aria-haspopup="dialog">City: {city} ▾</button>
@@ -436,7 +593,8 @@ export default function Home() {
 
       {view === 'compare' && (
         <section>
-          <h1 className="serif">Compare</h1>
+          <span className="eyebrow">Side by side</span>
+          <h1>Compare</h1>
           {compareIds.length < 2 ? <p className="muted">Select 2–3 properties with Compare on any card to see them side by side.</p> : (
             <div className="compare-table">
               <div className="cmp-head">Property</div>
@@ -479,7 +637,7 @@ export default function Home() {
         />
       )}
       {view === 'admin' && !isAdmin && (
-        <section><h1 className="serif">Admin</h1><p>Admin is only visible after signing in with an admin account. <button className="btn" onClick={() => setAuthOpen(true)}>Sign in</button></p></section>
+        <section><span className="eyebrow">Restricted</span><h1>Admin</h1><p>Admin is only visible after signing in with an admin account. <button className="btn" onClick={() => setAuthOpen(true)}>Sign in</button></p></section>
       )}
 
       {detail && (
@@ -498,7 +656,7 @@ export default function Home() {
       {authOpen && (
         <div className="sheet" onClick={() => setAuthOpen(false)}>
           <div onClick={(e) => e.stopPropagation()}>
-            <h2 className="serif" style={{ marginTop: 0 }}>{authMode === 'signin' ? 'Sign in' : authMode === 'signup' ? 'Create account' : 'Forgot password'}</h2>
+            <h2 style={{ marginTop: 0 }}>{authMode === 'signin' ? 'Sign in' : authMode === 'signup' ? 'Create account' : 'Forgot password'}</h2>
             <p className="muted small">One central Supabase account. Sign in on any device with the same email and password — your role and session travel with the account, not the browser. The first account created with {OWNER_EMAIL} becomes Superadmin; every other account is a viewer and never sees Admin. No admin setup is offered to the public.</p>
             {!supabaseConfigured && <p style={{ color: '#b3261e' }}>Supabase is not configured yet (URL / anon key missing in Vercel).</p>}
             <div style={{ display: 'flex', gap: 8 }}>
@@ -524,7 +682,7 @@ export default function Home() {
       {enquiry.open && (
         <div className="sheet" onClick={() => setEnquiry({ open: false, listing: null, kind: 'Get in Touch' })}>
           <div onClick={(e) => e.stopPropagation()}>
-            <h2 className="serif" style={{ marginTop: 0 }}>{enquiry.kind}{enquiry.listing ? ` — ${enquiry.listing.name}` : ''}</h2>
+            <h2 style={{ marginTop: 0 }}>{enquiry.kind}{enquiry.listing ? ` — ${enquiry.listing.name}` : ''}</h2>
             <p className="muted small">Your enquiry goes to Nest Group only. No developer or builder contact details are shared on this platform.</p>
             <form onSubmit={submitEnquiry}>
               <label>Your name</label><input name="name" required defaultValue={profile?.full_name || ''} />
@@ -548,7 +706,7 @@ export default function Home() {
       {cityOpen && (
         <div className="sheet" role="dialog" aria-label="Choose city" onClick={() => setCityOpen(false)}>
           <div className="glass shine" onClick={(e) => e.stopPropagation()} style={{ padding: 20 }}>
-            <h2 className="serif" style={{ marginTop: 0 }}>Choose city</h2>
+            <h2 style={{ marginTop: 0 }}>Choose city</h2>
             <p className="small muted">Raipur is shown by default.</p>
             {[...CITIES, 'All Chhattisgarh'].map((c) => (
               <button key={c} className={'chip' + (city === c ? ' on' : '')} onClick={() => { setCity(c); setCityOpen(false); }} style={{ display: 'block', width: '100%', textAlign: 'left', marginBottom: 8 }}>{c} · {cityCounts(c)} properties</button>
@@ -583,8 +741,8 @@ export default function Home() {
         </nav>
       )}
 
-      <footer className="glass" style={{ marginTop: 28, padding: 16, textAlign: 'center' }}>
-        <p className="serif" style={{ margin: '0 0 6px' }}>Nest Group — Chhattisgarh</p>
+      <footer className="site-footer">
+        <p style={{ margin: '0 0 6px', fontWeight: 800, fontSize: 20 }}>Nest Group — Chhattisgarh</p>
         <p className="small muted" style={{ margin: '0 0 10px' }}>Prices are indicative. Verify RERA and registered prices. Representative images unless stated otherwise.</p>
         <button className="btn terra" onClick={() => setEnquiry({ open: true, listing: null, kind: 'Get in Touch' })}>Get in Touch</button>{' '}
         <button className="chip" onClick={() => { setAuthMode('signin'); setAuthOpen(true); }}>Admin sign-in</button>
@@ -608,7 +766,7 @@ function ListingCard({ l, favs, setFavs, onOpen, onShare, onEnquire, isAdmin, on
         <p style={{ margin: '0 0 6px', fontWeight: 800 }}>{priceLabel(l)} <span className="muted small" style={{ fontWeight: 400 }}>· indicative</span></p>
         <p className="small muted" style={{ margin: '0 0 10px' }}>{l.config || l.type}{l.bhk?.length ? ` · ${l.bhk.join(', ')} BHK` : ''}{l.areaText ? ` · ${l.areaText}` : ''}</p>
         <div className="card-actions">
-          <button className="btn" onClick={() => onOpen(l)}>View Property</button>
+          <button className="btn view-btn" onClick={() => onOpen(l)}>View Property</button>
           <button className="btn ghost" onClick={() => onShare(l)}>Share</button>
           <button className="btn ghost heart" aria-label="Favourite" onClick={() => setFavs(fav ? favs.filter((x) => x !== l.id) : [...favs, l.id])}>{fav ? '♥' : '♡'}</button>
         </div>
@@ -635,7 +793,8 @@ function DetailSheet({ l, similar, shared, onClose, onOpen, onShare, onEnquire, 
     <div className="sheet" onClick={onClose}>
       <div onClick={(e) => e.stopPropagation()} style={{ maxWidth: 760 }}>
         <button className="chip" onClick={onClose}>← Back</button>
-        <h2 className="serif">{l.name}</h2>
+        <span className="eyebrow">Property details</span>
+        <h2>{l.name}</h2>
         <p className="muted">{l.locality}, {l.city} · {devName(l.dev)} · {l.sector} · {l.type}</p>
         <p style={{ fontWeight: 800, fontSize: 20 }}>{priceLabel(l)} <span className="muted small">· indicative</span></p>
         {gallery[0] && <img src={gallery[0]} alt={`${l.name} — representative image`} style={{ borderRadius: 16, cursor: 'zoom-in', width: '100%', maxHeight: 340, objectFit: 'cover' }} onClick={() => setBig(gallery[0])} />}
@@ -651,14 +810,14 @@ function DetailSheet({ l, similar, shared, onClose, onOpen, onShare, onEnquire, 
         {l.amenities?.length > 0 && <p className="small"><strong>Amenities:</strong> {l.amenities.join(', ')}</p>}
         {emi && <p className="small"><strong>Indicative EMI (80% loan, 8.5%, 20 yrs):</strong> ₹{emi.toLocaleString('en-IN')}/month — estimate only.</p>}
 
-        <h3 className="serif">Gallery</h3>
+        <h3>Gallery</h3>
         {gallery.length > 1 ? (
           <div className="detail-gallery">
             {gallery.slice(1).map((src, i) => <img key={i} src={src} alt={`${l.name} photo ${i + 2} — representative image`} onClick={() => setBig(src)} loading="lazy" />)}
           </div>
         ) : <p className="small muted">{gallery.length ? 'Tap the photo above to zoom. Representative images.' : 'Photos on request — Get in Touch.'}</p>}
 
-        <h3 className="serif">Floor Plan</h3>
+        <h3>Floor Plan</h3>
         {l.floorPlans?.length ? l.floorPlans.map((f, i) => (
           <div key={i} className="glass plan-card">
             <strong>{f.label || `Floor plan ${i + 1}`}</strong>
@@ -667,7 +826,7 @@ function DetailSheet({ l, similar, shared, onClose, onOpen, onShare, onEnquire, 
           </div>
         )) : <p className="small muted">Floor plan on request — Get in Touch.</p>}
 
-        <h3 className="serif">Master Plan</h3>
+        <h3>Master Plan</h3>
         {l.masterPlan ? (
           <div className="glass master-plan" style={{ padding: 12 }}>
             {!isPdf(l.masterPlan.url) && <img src={l.masterPlan.url} alt={l.masterPlan.caption || 'Master plan'} onClick={() => setBig(l.masterPlan.url)} loading="lazy" />}
@@ -675,7 +834,7 @@ function DetailSheet({ l, similar, shared, onClose, onOpen, onShare, onEnquire, 
           </div>
         ) : <p className="small muted">Master plan on request — Get in Touch.</p>}
 
-        <h3 className="serif">Brochure</h3>
+        <h3>Brochure</h3>
         {l.brochureUrl ? (
           <div className="glass" style={{ padding: 12 }}>
             <strong>{l.brochureTitle || 'Brochure'}</strong>
@@ -690,7 +849,7 @@ function DetailSheet({ l, similar, shared, onClose, onOpen, onShare, onEnquire, 
           {isAdmin && <><button className="chip" onClick={onEdit}>Edit this property</button><button className="chip" onClick={onDelete}>Delete</button></>}
         </div>
         {!shared && <p className="small muted">Signed in as {userName || userEmail || 'guest'}{userPhone ? ` · ${userPhone}` : ''}.</p>}
-        <h3 className="serif">Similar Projects</h3>
+        <h3>Similar Projects</h3>
         {similar.length === 0 && <p className="muted small">No similar projects found.</p>}
         <div className="grid">{similar.map(({ listing: s, reasons }) => (
           <article key={s.id} className="card" onClick={() => onOpen(s)} style={{ cursor: 'pointer' }}>
@@ -713,9 +872,10 @@ function InsightsView({ listings, onOpen, headerImg }: { listings: Listing[]; on
   return (
     <section>
       {headerImg && <div className="sector-cover" style={{ height: 150 }}><img src={headerImg} alt="Chhattisgarh property market — representative image" /><span className="sector-cover-label">Insights</span></div>}
-      <h1 className="serif">Insights</h1>
+      <span className="eyebrow">Market</span>
+      <h1>Insights</h1>
       <p className="muted small">Sources: MagicBricks · ghar.tv · CG RERA. Asking-price trackers differ by method. Past appreciation is not a promise of future returns.</p>
-      <h2 className="serif">Kachna Road — YoY (₹/sq ft)</h2>
+      <h2>Kachna Road — YoY (₹/sq ft)</h2>
       <p className="small muted">Source: MagicBricks listing data, Kachna Road, Raipur.</p>
       {KACHNA_YOY.map((d) => (
         <div key={d.year} style={{ display: 'flex', gap: 8, alignItems: 'center', marginBottom: 6 }}>
@@ -724,14 +884,14 @@ function InsightsView({ listings, onOpen, headerImg }: { listings: Listing[]; on
           <span style={{ fontSize: 13 }}>₹{d.v.toLocaleString('en-IN')}</span>
         </div>
       ))}
-      <h2 className="serif">Micro-Market Ranges (₹/sq ft)</h2>
+      <h2>Micro-Market Ranges (₹/sq ft)</h2>
       <p className="small muted">Source: ghar.tv Chhattisgarh trackers, 2026. Tap a row for listings in that area.</p>
       {MICRO_MARKETS.map((m) => (
         <button key={m.name} className="chip" style={{ display: 'block', marginBottom: 6, textAlign: 'left' }} onClick={() => { onOpen(listings.find((l) => l.locality === m.name) || listings[0]); }}>
           {m.name}: ₹{m.lo.toLocaleString('en-IN')}–₹{m.hi.toLocaleString('en-IN')} · {m.note} · Yield {m.yield}
         </button>
       ))}
-      <h2 className="serif">Calculators — estimates only</h2>
+      <h2>Calculators — estimates only</h2>
       <div className="grid">
         <div className="glass" style={{ padding: 14 }}>
           <h3>EMI calculator</h3>
@@ -754,7 +914,7 @@ function InsightsView({ listings, onOpen, headerImg }: { listings: Listing[]; on
           <p><strong>₹{area ? Math.round((total * 100000) / area).toLocaleString('en-IN') : 0} / sq ft</strong></p>
         </div>
       </div>
-      <h2 className="serif">Notes</h2>
+      <h2>Notes</h2>
       <ul>{INSIGHT_NOTES.map((t, i) => <li key={i} className="small">{t}</li>)}</ul>
     </section>
   );
@@ -794,7 +954,8 @@ function AdminView({ listings, enquiries, profiles, profile, onRefresh, onEdit, 
   const shown = listings.filter((l) => !q || [l.name, l.locality, l.city].join(' ').toLowerCase().includes(q.toLowerCase()));
   return (
     <section>
-      <h1 className="serif">Admin Dashboard</h1>
+      <span className="eyebrow">Admin</span>
+      <h1>Admin Dashboard</h1>
       <p className="muted">Signed in as {profile?.role} · {profile?.email}. Changes here save to the shared database and show for every visitor. {profile?.role !== 'superadmin' && 'Only the Superadmin can promote other accounts to admin (ask the Superadmin).'}</p>
       <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
         <span className="chip">Listings: {listings.length}</span>
@@ -813,13 +974,13 @@ function AdminView({ listings, enquiries, profiles, profile, onRefresh, onEdit, 
           <label>Hero headline (shared)</label>
           <input value={headlineDraft} onChange={(e) => setHeadlineDraft(e.target.value)} />
           <p><button className="btn" onClick={() => onSaveHeadline(headlineDraft)}>Save headline</button></p>
-          <h3 className="serif">Layout</h3>
+          <h3>Layout</h3>
           {([['showCollections', 'Show Collections row'], ['showDivisions', 'Show Divisions section'], ['compactCards', 'Compact cards']] as const).map(([k, label]) => (
             <label key={k} style={{ display: 'flex', gap: 8, alignItems: 'center', textTransform: 'none', letterSpacing: 0, fontSize: 14, color: 'var(--ink)' }}>
               <input type="checkbox" checked={layoutToggles[k]} onChange={() => onLayoutToggle(k)} style={{ width: 'auto' }} />{label}
             </label>
           ))}
-          <h3 className="serif">Images</h3>
+          <h3>Images</h3>
           {slotMsg && <p className="small">{slotMsg}</p>}
           <p><button className="chip" onClick={() => { onResetImages(); setSlotMsg('Reset to designed defaults.'); }}>Reset all images</button></p>
           {SLOTS.map((slot) => (
@@ -930,7 +1091,7 @@ function ListingEditor({ initial, onClose, onSave }: { initial: Listing | null; 
   return (
     <div className="sheet" onClick={onClose}>
       <div onClick={(e) => e.stopPropagation()} style={{ maxWidth: 720 }}>
-        <h2 className="serif" style={{ marginTop: 0 }}>{initial ? 'Edit property' : 'Add property'}</h2>
+        <h2 style={{ marginTop: 0 }}>{initial ? 'Edit property' : 'Add property'}</h2>
         <form onSubmit={submit}>
           <label>Area / Locality *</label>
           <input required value={form.locality} onChange={(e) => set({ locality: e.target.value })} list="areas" placeholder="e.g. Kachna" />
