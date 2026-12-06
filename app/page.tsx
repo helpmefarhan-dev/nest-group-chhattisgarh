@@ -5,7 +5,7 @@ import { SEED_LISTINGS, IMAGE_MAP, galleryFor, imageFor, rowToListing, listingTo
 import { CITIES, devName, priceLabel, type Enquiry, type Listing, type Profile, type SiteSettings } from '../lib/types';
 import { KACHNA_YOY, MICRO_MARKETS, INSIGHT_NOTES } from '../lib/insights';
 
-type View = 'home' | 'Residential' | 'Commercial' | 'Industrial' | 'insights' | 'map' | 'favourites' | 'admin' | 'compare';
+type View = 'home' | 'Residential' | 'Commercial' | 'Industrial' | 'insights' | 'map' | 'favourites' | 'admin' | 'compare' | 'findmyhome';
 const CACHE_KEY = 'nestapp_listings_cache_v1';
 const CITY_KEY = 'nestgroup_city_v1';
 const THEME_KEY = 'nestgroup_theme_v1';
@@ -348,6 +348,7 @@ export default function Home() {
               <p>Residential, commercial and industrial — one stop for buying, selling, leasing and renting across Chhattisgarh.</p>
               <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
                 <button className="btn terra" onClick={() => setEnquiry({ open: true, listing: null, kind: 'Get in Touch' })}>Get in Touch</button>
+                <button className="btn terra" style={{ background: '#fff', color: '#2B1D16' }} onClick={() => setView('findmyhome')}>✦ Find My Home</button>
                 <button className="chip" style={{ background: 'rgba(250,246,239,.92)', color: '#2B1D16' }} onClick={() => setView('Residential')}>Browse properties</button>
               </div>
             </div>
@@ -591,6 +592,16 @@ export default function Home() {
 
       {view === 'insights' && <InsightsView onOpen={(l) => setDetail(l)} listings={listings} headerImg={siteImg('insights', IMAGE_MAP['26c250be'] || '')} />}
 
+      {view === 'findmyhome' && !sharedMode && (
+        <FindMyHomeView
+          listings={listings} favs={favs} setFavs={setFavs} onOpen={setDetail} onShare={shareListing}
+          onEnquire={(l) => setEnquiry({ open: true, listing: l, kind: 'Get in Touch' })}
+          isAdmin={isAdmin && !sharedMode}
+          onEdit={(l) => { setEditing(l); setEditorOpen(true); }} onDelete={(id) => deleteListing(id)}
+          comparing={compareIds} onCompare={toggleCompare} onBrowse={(v) => setView(v)}
+        />
+      )}
+
       {view === 'compare' && (
         <section>
           <span className="eyebrow">Side by side</span>
@@ -732,6 +743,7 @@ export default function Home() {
             { v: 'Commercial' as View, label: 'Commercial', ico: '▤' },
             { v: 'Industrial' as View, label: 'Industrial', ico: '⚒' },
             { v: 'insights' as View, label: 'Insights', ico: '◈' },
+            { v: 'findmyhome' as View, label: 'Find My Home', ico: '✦' },
             { v: 'map' as View, label: 'Map', ico: '◎' },
             { v: 'favourites' as View, label: 'Favourites', ico: '♥' },
           ]).map((n) => (
@@ -751,6 +763,266 @@ export default function Home() {
     </div>
   );
 }
+type QuizAnswers = { city: string | null; sector: string | null; purpose: string | null; homeType: string | null; budget: string | null };
+
+const QUIZ_STEPS: { key: keyof QuizAnswers; title: string; sub: string; options: { label: string; value: string }[] }[] = [
+  { key: 'city', title: 'Where in Chhattisgarh?', sub: 'Pick the city you want to live or work in.', options: [...CITIES.map((c) => ({ label: c, value: c })), { label: 'Anywhere in Chhattisgarh', value: 'Anywhere in Chhattisgarh' }] },
+  { key: 'sector', title: 'What kind of property?', sub: 'One conversation covers all three.', options: ['Residential', 'Commercial', 'Industrial'].map((s) => ({ label: s, value: s })) },
+  { key: 'purpose', title: 'What are you planning?', sub: 'Buy, lease or rent — we will only match what a listing actually offers.', options: ['Buy', 'Lease', 'Rent'].map((s) => ({ label: s, value: s })) },
+  { key: 'homeType', title: 'What type of place?', sub: 'Choose the closest fit. Any works too.', options: ['Apartment', 'Villa', 'Plot', 'Office', 'Warehouse', 'Any'].map((s) => ({ label: s, value: s })) },
+  { key: 'budget', title: 'What is your budget?', sub: 'Prices are indicative. Where no sourced price exists, we say Price on request — never a guess.', options: [
+    { label: 'Under ₹25L', value: 'under25' }, { label: '₹25–50L', value: '25-50' }, { label: '₹50L–1Cr', value: '50-100' },
+    { label: 'Above ₹1Cr', value: 'above100' }, { label: 'Price on request is fine', value: 'por' },
+  ] },
+];
+
+const BUDGET_BANDS: Record<string, [number, number]> = { under25: [0, 25], '25-50': [25, 50], '50-100': [50, 100], above100: [100, Infinity] };
+
+function scoreListing(l: Listing, a: QuizAnswers): { pct: number; reasons: string[] } {
+  let score = 0; let max = 0; const reasons: string[] = [];
+  if (a.city) {
+    max += 30;
+    if (a.city === 'Anywhere in Chhattisgarh') score += 10;
+    else if (l.city === a.city || (a.city === 'Bhilai–Durg' && l.city === 'Durg')) { score += 30; reasons.push('Same city'); }
+  }
+  if (a.sector) { max += 25; if (l.sector === a.sector) { score += 25; reasons.push(l.sector); } }
+  if (a.purpose) { max += 20; if ((l.purpose || []).includes(a.purpose)) { score += 20; reasons.push(a.purpose); } }
+  if (a.homeType && a.homeType !== 'Any') {
+    max += 15;
+    const hay = `${l.type} ${l.config}`.toLowerCase();
+    if (hay.includes(a.homeType.toLowerCase())) { score += 15; reasons.push(l.type); }
+  }
+  if (a.budget) {
+    max += 20;
+    if (a.budget === 'por') { if (l.priceMin == null && l.priceMax == null) { score += 20; reasons.push('Price on request'); } }
+    else {
+      const [lo, hi] = BUDGET_BANDS[a.budget];
+      const mn = l.priceMin ?? l.priceMax; const mx = l.priceMax ?? l.priceMin;
+      if (mn != null && mx != null) {
+        if (mn <= hi && mx >= lo) { score += 20; reasons.push('In your budget'); }
+        else if ((hi < mn && mn - hi <= 20) || (mx < lo && lo - mx <= 20)) score += 8;
+      }
+    }
+  }
+  return { pct: max ? Math.round((score / max) * 100) : 0, reasons: reasons.slice(0, 2) };
+}
+
+function FindMyHomeView({ listings, favs, setFavs, onOpen, onShare, onEnquire, isAdmin, onEdit, onDelete, comparing, onCompare, onBrowse }: {
+  listings: Listing[]; favs: string[]; setFavs: (f: string[]) => void; onOpen: (l: Listing) => void; onShare: (l: Listing) => void;
+  onEnquire: (l: Listing) => void; isAdmin: boolean; onEdit: (l: Listing) => void; onDelete: (id: string) => void;
+  comparing: string[]; onCompare: (l: Listing) => void; onBrowse: (v: View) => void;
+}) {
+  const [step, setStep] = useState(0);
+  const [phase, setPhase] = useState<'quiz' | 'results'>('quiz');
+  const [answers, setAnswers] = useState<QuizAnswers>({ city: null, sector: null, purpose: null, homeType: null, budget: null });
+  const [deckIndex, setDeckIndex] = useState(0);
+  const [passed, setPassed] = useState<string[]>([]);
+  const [shortlist, setShortlist] = useState<string[]>(() => { try { return JSON.parse(localStorage.getItem('nestapp_shortlist_v1') || '[]'); } catch { return []; } });
+  const [celebrate, setCelebrate] = useState(false);
+  const [drag, setDrag] = useState({ x: 0, y: 0, active: false });
+  const [exiting, setExiting] = useState<null | 'left' | 'right'>(null);
+  const [shownCount, setShownCount] = useState(0);
+  const dragStart = useRef<{ x: number; y: number } | null>(null);
+  const advanceTimer = useRef<number | null>(null);
+  const celebrateTimer = useRef<number | null>(null);
+
+  useEffect(() => { try { localStorage.setItem('nestapp_shortlist_v1', JSON.stringify(shortlist)); } catch {} }, [shortlist]);
+  useEffect(() => () => { if (advanceTimer.current) window.clearTimeout(advanceTimer.current); if (celebrateTimer.current) window.clearTimeout(celebrateTimer.current); }, []);
+
+  const ranked = useMemo(() => {
+    if (phase !== 'results') return [];
+    return listings
+      .map((l) => ({ listing: l, ...scoreListing(l, answers) }))
+      .sort((a, b) => b.pct - a.pct || a.listing.name.localeCompare(b.listing.name));
+  }, [listings, answers, phase]);
+  const exact = useMemo(() => ranked.filter((r) => r.pct >= 60), [ranked]);
+  const isExact = exact.length > 0;
+  const deck = useMemo(() => (isExact ? exact.slice(0, 12) : ranked.slice(0, 5)), [exact, ranked, isExact]);
+  const matchCount = isExact ? exact.length : 0;
+
+  useEffect(() => {
+    if (phase !== 'results') return;
+    setShownCount(0);
+    const start = Date.now();
+    const t = window.setInterval(() => {
+      const p = Math.min(1, (Date.now() - start) / 900);
+      setShownCount(Math.round(matchCount * p));
+      if (p >= 1) window.clearInterval(t);
+    }, 30);
+    return () => window.clearInterval(t);
+  }, [phase, matchCount]);
+
+  const current = deck[deckIndex] || null;
+  const shortlistedListings = useMemo(() => shortlist.map((id) => listings.find((l) => l.id === id)).filter(Boolean) as Listing[], [shortlist, listings]);
+  const deckDone = phase === 'results' && deckIndex >= deck.length;
+
+  function goNext() {
+    if (advanceTimer.current) window.clearTimeout(advanceTimer.current);
+    if (step < QUIZ_STEPS.length - 1) setStep(step + 1);
+    else { setDeckIndex(0); setPassed([]); setPhase('results'); }
+  }
+  function choose(value: string) {
+    const key = QUIZ_STEPS[step].key;
+    setAnswers((a) => ({ ...a, [key]: value }));
+    if (advanceTimer.current) window.clearTimeout(advanceTimer.current);
+    advanceTimer.current = window.setTimeout(goNext, 220);
+  }
+  function skipStep() {
+    const key = QUIZ_STEPS[step].key;
+    setAnswers((a) => ({ ...a, [key]: null }));
+    goNext();
+  }
+  function backStep() {
+    if (advanceTimer.current) window.clearTimeout(advanceTimer.current);
+    setStep(Math.max(0, step - 1));
+  }
+  function startAgain() {
+    if (advanceTimer.current) window.clearTimeout(advanceTimer.current);
+    setAnswers({ city: null, sector: null, purpose: null, homeType: null, budget: null });
+    setStep(0); setDeckIndex(0); setPassed([]); setPhase('quiz');
+  }
+  function advanceDeck(dir: 'left' | 'right') {
+    if (exiting || !current) return;
+    setExiting(dir);
+    window.setTimeout(() => { setDeckIndex((i) => i + 1); setDrag({ x: 0, y: 0, active: false }); setExiting(null); }, 240);
+  }
+  function passCurrent() { if (!current) return; setPassed((p) => [...p, current.listing.id]); advanceDeck('left'); }
+  function shortlistCurrent() {
+    if (!current) return;
+    const first = shortlist.length === 0;
+    if (!shortlist.includes(current.listing.id)) setShortlist((s) => [...s, current.listing.id]);
+    if (first) {
+      setCelebrate(true);
+      if (celebrateTimer.current) window.clearTimeout(celebrateTimer.current);
+      celebrateTimer.current = window.setTimeout(() => setCelebrate(false), 1400);
+    }
+    advanceDeck('right');
+  }
+  function onGrabDown(e: React.PointerEvent<HTMLDivElement>) {
+    dragStart.current = { x: e.clientX, y: e.clientY };
+    setDrag({ x: 0, y: 0, active: true });
+  }
+  function onGrabMove(e: React.PointerEvent<HTMLDivElement>) {
+    if (!dragStart.current || !drag.active) return;
+    setDrag({ x: e.clientX - dragStart.current.x, y: (e.clientY - dragStart.current.y) * 0.4, active: true });
+  }
+  function onGrabUp() {
+    if (!dragStart.current) return;
+    dragStart.current = null;
+    if (drag.x > 110) advanceDeck('right');
+    else if (drag.x < -110) passCurrent();
+    else setDrag({ x: 0, y: 0, active: false });
+  }
+
+  const quizStep = QUIZ_STEPS[step];
+
+  return (
+    <section>
+      <span className="eyebrow">Find My Home</span>
+      <h1>Five taps.<br />Your shortlist.</h1>
+      <p className="lede">Answer five quick questions and swipe through the homes that actually fit — scored honestly from the listings already on this site.</p>
+
+      {phase === 'quiz' && (
+        <div className="quiz-wrap">
+          <div className="quiz-progress" aria-label={`Step ${step + 1} of ${QUIZ_STEPS.length}`}>
+            <span>Step {step + 1} of {QUIZ_STEPS.length}</span>
+            <div className="quiz-bar"><div style={{ width: `${((step + 1) / QUIZ_STEPS.length) * 100}%` }} /></div>
+          </div>
+          <div className="quiz-step" key={step}>
+            <h2>{quizStep.title}</h2>
+            <p className="muted">{quizStep.sub}</p>
+            <div className="quiz-options">
+              {quizStep.options.map((o) => (
+                <button key={o.value} className={'quiz-pill' + (answers[quizStep.key] === o.value ? ' on' : '')} onClick={() => choose(o.value)}>{o.label}</button>
+              ))}
+            </div>
+            <div className="quiz-nav">
+              <button className="btn ghost" onClick={backStep} disabled={step === 0}>← Back</button>
+              <button className="chip" onClick={skipStep}>Skip this question</button>
+              <span className="small muted">You can skip any question.</span>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {phase === 'results' && (
+        <div>
+          {isExact ? (
+            <h2 aria-live="polite"><span className="count-up">{shownCount}</span> {shownCount === 1 ? 'home matches' : 'homes match'} you</h2>
+          ) : (
+            <div>
+              <h2>No exact matches — here are the closest{answers.city && answers.city !== 'Anywhere in Chhattisgarh' ? ` in ${answers.city}` : ''}</h2>
+              <p className="muted">Nothing scored a strong match for every answer, so these are the closest from the listings on this site — no invented homes, no stretched prices.</p>
+            </div>
+          )}
+          <p className="small muted">Match % is a simple, honest score from your answers: city, sector, purpose, type and budget — budget only where a sourced price exists. Shortlist is saved on this device only.</p>
+
+          {celebrate && (
+            <div className="confetti" aria-hidden="true">
+              {Array.from({ length: 28 }).map((_, i) => <span key={i} style={{ left: `${(i * 37) % 100}%`, animationDelay: `${(i % 7) * 0.07}s`, background: ['#B4552D', '#2B1D16', '#F3E3D3', '#7C8B7A', '#E8A87E'][i % 5] }} />)}
+            </div>
+          )}
+
+          {!deckDone && current && (
+            <div className="deck-wrap">
+              <div className="deck-count small muted">{deckIndex + 1} of {deck.length} · Shortlisted: {shortlist.length}</div>
+              <div
+                className={'deck-card' + (exiting ? ` exiting-${exiting}` : '')}
+                style={{ transform: exiting ? undefined : `translate(${drag.x}px, ${drag.y}px) rotate(${drag.x / 18}deg)`, transition: drag.active ? 'none' : 'transform .25s cubic-bezier(.2,.9,.3,1.3)' }}
+              >
+                <div className="deck-grab" onPointerDown={onGrabDown} onPointerMove={onGrabMove} onPointerUp={onGrabUp} onPointerCancel={onGrabUp} style={{ touchAction: 'pan-y' }}>
+                  <img src={imageFor(current.listing)} alt={`${current.listing.name} — representative image`} />
+                  <span className="match-badge">{current.pct}% match</span>
+                  <div style={{ padding: 16 }}>
+                    <h3 style={{ marginBottom: 4 }}>{current.listing.name}</h3>
+                    <p className="muted small" style={{ margin: '0 0 6px' }}>{current.listing.locality}, {current.listing.city} · {devName(current.listing.dev)}</p>
+                    <p style={{ fontWeight: 800, margin: '0 0 6px' }}>{priceLabel(current.listing)} <span className="muted small" style={{ fontWeight: 400 }}>· indicative</span></p>
+                    <p className="small muted" style={{ margin: '0 0 10px' }}>{current.listing.config || current.listing.type}{current.listing.areaText ? ` · ${current.listing.areaText}` : ''}</p>
+                    <div>{current.reasons.map((r) => <span key={r} className="reason-chip">{r}</span>)}{current.listing.priceMin == null && current.listing.priceMax == null && <span className="reason-chip">Price on request</span>}</div>
+                  </div>
+                </div>
+                <div className="deck-actions">
+                  <button className="btn ghost" onClick={passCurrent} aria-label="Pass this property">✕ Pass</button>
+                  <button className="btn" onClick={() => onOpen(current.listing)}>View Property</button>
+                  <button className="btn terra" onClick={shortlistCurrent} aria-label="Shortlist this property">♥ Shortlist</button>
+                </div>
+                <p className="small muted" style={{ textAlign: 'center', margin: '10px 0 0' }}>Drag the photo left to pass, right to shortlist — or use the buttons.</p>
+              </div>
+              {deck[deckIndex + 1] && <div className="deck-next" aria-hidden="true"><img src={imageFor(deck[deckIndex + 1].listing)} alt="" /></div>}
+            </div>
+          )}
+
+          {deckDone && (
+            <div className="glass" style={{ padding: 18, marginBottom: 18 }}>
+              <h3 style={{ marginTop: 0 }}>Deck finished</h3>
+              <p className="muted">You went through every match. Your shortlist is below — saved on this device only.</p>
+              <button className="btn terra" onClick={startAgain}>Start again</button>{' '}
+              <button className="btn ghost" onClick={() => onBrowse('Residential')}>Browse all properties</button>
+            </div>
+          )}
+
+          {shortlistedListings.length > 0 && (
+            <div style={{ marginTop: 22 }}>
+              <h2>Your shortlist <span className="small muted" style={{ fontWeight: 400 }}>· on this device</span></h2>
+              <div className="grid">{shortlistedListings.map((l) => (
+                <ListingCard key={l.id} l={l} favs={favs} setFavs={setFavs} onOpen={onOpen} onShare={onShare} onEnquire={() => onEnquire(l)} isAdmin={isAdmin} onEdit={() => onEdit(l)} onDelete={() => onDelete(l.id)} comparing={comparing.includes(l.id)} onCompare={() => onCompare(l)} />
+              ))}</div>
+              <p><button className="chip" onClick={() => setShortlist([])}>Clear shortlist</button></p>
+            </div>
+          )}
+
+          <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginTop: 22 }}>
+            <button className="btn ghost" onClick={startAgain}>↺ Start again</button>
+            <button className="btn ghost" onClick={() => { setStep(0); setPhase('quiz'); }}>Change my answers</button>
+            <button className="btn terra" onClick={() => onEnquire(shortlistedListings[0] || deck[0]?.listing || listings[0])}>Get in Touch</button>
+          </div>
+          {passed.length > 0 && <p className="small muted" style={{ marginTop: 10 }}>Passed: {passed.length} — they stay passed for this run only.</p>}
+        </div>
+      )}
+    </section>
+  );
+}
+
 function ListingCard({ l, favs, setFavs, onOpen, onShare, onEnquire, isAdmin, onEdit, onDelete, comparing, onCompare }: {
   l: Listing; favs: string[]; setFavs: (f: string[]) => void; onOpen: (l: Listing) => void; onShare: (l: Listing) => void;
   onEnquire: () => void; isAdmin: boolean; onEdit: () => void; onDelete: () => void;
