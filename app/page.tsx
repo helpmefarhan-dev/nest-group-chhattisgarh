@@ -827,6 +827,8 @@ function FindMyHomeView({ listings, favs, setFavs, onOpen, onShare, onEnquire, i
   const celebrateTimer = useRef<number | null>(null);
 
   useEffect(() => { try { localStorage.setItem('nestapp_shortlist_v1', JSON.stringify(shortlist)); } catch {} }, [shortlist]);
+  // Scroll to top when Find My Home opens so the sticky top bar cannot cover its heading or first question.
+  useEffect(() => { window.scrollTo(0, 0); }, []);
   useEffect(() => () => { if (advanceTimer.current) window.clearTimeout(advanceTimer.current); if (celebrateTimer.current) window.clearTimeout(celebrateTimer.current); }, []);
 
   const ranked = useMemo(() => {
@@ -909,7 +911,7 @@ function FindMyHomeView({ listings, favs, setFavs, onOpen, onShare, onEnquire, i
   function onGrabUp() {
     if (!dragStart.current) return;
     dragStart.current = null;
-    if (drag.x > 110) advanceDeck('right');
+    if (drag.x > 110) shortlistCurrent();
     else if (drag.x < -110) passCurrent();
     else setDrag({ x: 0, y: 0, active: false });
   }
@@ -917,7 +919,7 @@ function FindMyHomeView({ listings, favs, setFavs, onOpen, onShare, onEnquire, i
   const quizStep = QUIZ_STEPS[step];
 
   return (
-    <section>
+    <section className="findmyhome-top">
       <span className="eyebrow">Find My Home</span>
       <h1>Five taps.<br />Your shortlist.</h1>
       <p className="lede">Answer five quick questions and swipe through the homes that actually fit — scored honestly from the listings already on this site.</p>
