@@ -204,4 +204,20 @@ label { font-size:12px; font-weight:700; letter-spacing:.04em; text-transform:up
 .confetti { position:fixed; inset:0; z-index:80; pointer-events:none; overflow:hidden; }
 .confetti span { position:absolute; top:-14px; width:10px; height:16px; border-radius:3px; animation:confettiFall 1.3s ease-in forwards; }
 @keyframes confettiFall { to { transform:translateY(105vh) rotate(540deg); opacity:0; } }
+/* WhatsApp leads + ecosystem */
+.needs-strip { background:var(--peach); border:1px solid var(--line); border-radius:28px; padding:24px; }
+.needs-pills { display:flex; gap:8px; flex-wrap:wrap; align-items:center; margin:10px 0; }
+.needs-label { font-size:11px; font-weight:800; letter-spacing:.14em; text-transform:uppercase; color:var(--muted); width:64px; }
+.wa-row { display:flex; gap:12px; align-items:flex-start; padding:12px; margin-top:10px; }
+.wa-group { border:1px solid var(--line); border-radius:16px; padding:10px 12px; margin-top:10px; background:var(--card); }
+.wa-group summary { font-weight:800; cursor:pointer; }
+.funnel-strip { display:flex; gap:8px; flex-wrap:wrap; margin:10px 0; }
+.stat-tiles { display:grid; grid-template-columns:repeat(auto-fit,minmax(150px,1fr)); gap:12px; margin:12px 0; }
+.stat-tile { padding:16px; }
+.stat-big { font-size:34px; font-weight:800; line-height:1.1; }
+.demand-row { display:flex; gap:10px; align-items:center; margin-bottom:8px; font-size:14px; }
+.demand-row span:first-child { width:130px; font-weight:700; }
+.demand-bar { flex:1; height:14px; border-radius:999px; background:var(--cream); overflow:hidden; }
+.demand-bar > div { height:100%; background:var(--rust); border-radius:inherit; }
+
 @media (max-width:719px){ .quiz-wrap { padding:18px; } .deck-grab img { height:230px; } }
