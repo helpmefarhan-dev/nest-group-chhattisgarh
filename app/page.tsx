@@ -5,6 +5,15 @@ import { SEED_LISTINGS, IMAGE_MAP, galleryFor, imageFor, rowToListing, listingTo
 import { CITIES, devName, priceLabel, type Enquiry, type Listing, type Profile, type SiteSettings } from '../lib/types';
 import { KACHNA_YOY, MICRO_MARKETS, INSIGHT_NOTES } from '../lib/insights';
 import {
+  AUTOMATION_FLOWS,
+  AUTOMATION_TOGGLE_KEY,
+  buildAutomationMessage,
+  dedupeKey,
+  isQuietHours,
+  nextSendWindow,
+  type AutomationTrigger,
+} from '../lib/whatsapp-automation';
+import {
   BUDGET_OPTIONS, FUNNEL_STAGES, SALES_WHATSAPP_NUMBER, buildFollowUpMessage, buildLeadMessage,
   buildPropertyCardMessage, budgetLabelToBand, countBy, effectiveWhatsAppNumber, funnelCounts,
   loadWhatsAppOverride, needsAttention, needsToMessageLines, normalizePhoneForWa, parseLead,
@@ -1605,6 +1614,133 @@ function WhatsAppLeadsView({ enquiries, listings, waNumber, onStatus, onOpenList
   );
 }
 
+function AutomationView({ enquiries, listings }: { enquiries: Enquiry[]; listings: Listing[] }) {
+  const [toggles, setToggles] = useState<Record<string, boolean>>(() => {
+    try { return JSON.parse(localStorage.getItem(AUTOMATION_TOGGLE_KEY) || '{}'); } catch { return {}; }
+  });
+  const [trigger, setTrigger] = useState<AutomationTrigger>('lead_created');
+  const [leadId, setLeadId] = useState('');
+  const [logs, setLogs] = useState<{ id: string; trigger: string; template: string; status: string; sent_at: string }[] | null>(null);
+  const [logMsg, setLogMsg] = useState('Loading automation log…');
+  const [apiStatus, setApiStatus] = useState<string>('Checking WhatsApp Business API status…');
+  const [result, setResult] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [dueList, setDueList] = useState('');
+  useEffect(() => {
+    try { localStorage.setItem(AUTOMATION_TOGGLE_KEY, JSON.stringify(toggles)); } catch {}
+  }, [toggles]);
+  useEffect(() => {
+    fetch('/api/whatsapp').then((r) => r.json()).then((d) => setApiStatus(d.message || '')).catch(() => setApiStatus('WhatsApp Business API status unknown.'));
+    if (!supabase) { setLogMsg('Log table check needs Supabase configured.'); return; }
+    supabase.from('whatsapp_logs').select('*').order('sent_at', { ascending: false }).limit(50).then(({ data, error }) => {
+      if (error) { setLogs(null); setLogMsg('Log table not created yet — run supabase/whatsapp_automation.sql in the Supabase SQL editor, then refresh. Until then, automation sends are preview-only and are not persisted.'); return; }
+      setLogs((data as typeof logs) || []);
+      setLogMsg('');
+    });
+  }, []);
+  const enabled = (t: AutomationTrigger) => toggles[t] !== false;
+  const parsed = useMemo(() => enquiries.map((e) => parseLead(e, listings)), [enquiries, listings]);
+  const sampleLead: ParsedLead = parsed[0] || {
+    id: 'sample', listing_id: null, listing_name: null, name: 'Sample Buyer', phone: '9876543210', email: null,
+    kind: 'WhatsApp Lead', message: 'Sector: Residential\nCity: Raipur\nBudget: ₹25–50L\nArea: Kachna\nHome type: Apartment\nPurpose: Buy\nSite visit: Tomorrow, 11:00 AM\nSource: Sample preview',
+    status: 'New', created_at: new Date().toISOString(),
+    needs: { sector: 'Residential', city: 'Raipur', budget: '₹25–50L', area: 'Kachna', homeType: 'Apartment', purpose: 'Buy', visit: 'Tomorrow, 11:00 AM', source: 'Sample preview' },
+    sector: 'Residential', city: 'Raipur', budget: '₹25–50L', area: 'Kachna', visitDate: null, source: 'Sample preview',
+  };
+  const selectedLead = parsed.find((l) => l.id === leadId) || sampleLead;
+  const selectedListing = selectedLead.listing_id ? listings.find((l) => l.id === selectedLead.listing_id) || null : null;
+  const matches = matchingForLead(selectedLead, listings).slice(0, 3).map((m) => m.listing);
+  const preview = buildAutomationMessage(trigger, { lead: selectedLead, listing: selectedListing, matches, origin: typeof window !== 'undefined' ? window.location.origin : '' });
+  const flow = AUTOMATION_FLOWS.find((f) => f.trigger === trigger);
+
+  async function sendViaAutomation() {
+    if (!supabase) { setResult('Supabase is not configured.'); return; }
+    setBusy(true); setResult('');
+    const { data: session } = await supabase.auth.getSession();
+    const token = session?.session?.access_token;
+    if (!token) { setResult('Sign in as an admin first — the automation endpoint verifies your session server-side.'); setBusy(false); return; }
+    try {
+      const res = await fetch('/api/whatsapp/automation', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+        body: JSON.stringify({ trigger, leadId: selectedLead.id }),
+      });
+      const d = await res.json();
+      setResult(d.sent ? `Sent. Message id: ${d.messageId || '—'}` : d.queued ? `Queued / preview only. ${d.note || ''}` : `Not sent: ${d.error || 'Unknown error.'}`);
+    } catch {
+      setResult('Request failed. Check the connection and try again.');
+    }
+    setBusy(false);
+  }
+
+  async function runFollowUpCheck() {
+    if (!supabase) { setDueList('Supabase is not configured.'); return; }
+    setDueList('Checking due follow-ups…');
+    const { data: session } = await supabase.auth.getSession();
+    const token = session?.session?.access_token;
+    if (!token) { setDueList('Sign in as an admin first.'); return; }
+    try {
+      const res = await fetch('/api/whatsapp/followups?dry_run=1', { headers: { Authorization: `Bearer ${token}` } });
+      const d = await res.json();
+      setDueList(d.error ? `Error: ${d.error}` : `Connected: ${d.connected ? 'yes' : 'no'}. Due messages: ${(d.due || []).length}. ${(d.due || []).map((x: { trigger: string; leadName: string }) => `${x.trigger} → ${x.leadName}`).join('; ') || 'None due right now.'}`);
+    } catch {
+      setDueList('Request failed.');
+    }
+  }
+
+  return (
+    <div style={{ marginTop: 14 }}>
+      <h3 style={{ marginTop: 0 }}>WhatsApp automation</h3>
+      <p className="small muted">{apiStatus}</p>
+      <p className="small">Real automation, not manual links: when the WhatsApp Business API is connected, these flows send themselves. Until then, every flow shows its exact preview and can be sent in one tap through wa.me. Toggles below are saved in this browser only and are labelled as such. Quiet hours 09:00–21:00 IST are enforced server-side — messages outside that window queue for 09:00 IST{isQuietHours() ? ` (it is quiet hours now; next window ${nextSendWindow()}).` : '.'}</p>
+
+      <h3>Flows — on / off (this browser only)</h3>
+      {AUTOMATION_FLOWS.map((f) => (
+        <label key={f.trigger} style={{ display: 'flex', gap: 8, alignItems: 'flex-start', textTransform: 'none', letterSpacing: 0, fontSize: 14, color: 'var(--ink)', marginTop: 8 }}>
+          <input type="checkbox" checked={enabled(f.trigger)} onChange={() => setToggles((t) => ({ ...t, [f.trigger]: !enabled(f.trigger) }))} style={{ width: 'auto', marginTop: 4 }} />
+          <span><strong>{f.title}</strong> · <code>{f.templateName}</code><br /><span className="small muted">{f.when}. {f.description}</span></span>
+        </label>
+      ))}
+
+      <h3>Template preview — live variables</h3>
+      <p className="small muted">Preview uses {parsed.length ? 'your first lead' : 'a clearly-labelled sample lead (no real leads yet)'} and its matching properties. Pick any flow and any lead to see the exact message.</p>
+      <select value={trigger} onChange={(e) => setTrigger(e.target.value as AutomationTrigger)}>
+        {AUTOMATION_FLOWS.map((f) => <option key={f.trigger} value={f.trigger}>{f.title}</option>)}
+      </select>
+      <select value={selectedLead.id} onChange={(e) => setLeadId(e.target.value)} style={{ marginTop: 8 }}>
+        {parsed.length === 0 && <option value="sample">Sample Buyer (preview only)</option>}
+        {parsed.map((l) => <option key={l.id} value={l.id}>{l.name} · {l.sector} · {l.city} · {l.status}</option>)}
+      </select>
+      <div className="glass" style={{ padding: 12, marginTop: 10, whiteSpace: 'pre-wrap' }}>{preview}</div>
+      <p className="small muted">Template: <code>{flow?.templateName}</code> · Dedupe key: <code>{dedupeKey(trigger, selectedLead.id)}</code> · Flow {enabled(trigger) ? 'ON' : 'OFF'} in this browser.</p>
+      <p>
+        <button className="btn terra" disabled={busy || selectedLead.id === 'sample'} onClick={sendViaAutomation}>Test automation (send / preview via API)</button>{' '}
+        <button className="btn ghost" disabled={selectedLead.id === 'sample'} onClick={() => window.open(waLink(selectedLead.phone, preview), '_blank', 'noopener')}>Send via wa.me instead</button>
+      </p>
+      {result && <p className="small">{result}</p>}
+      <p><button className="chip" onClick={runFollowUpCheck}>Run follow-up check (dry run — sends nothing)</button></p>
+      {dueList && <p className="small">{dueList}</p>}
+
+      <h3>Automation log</h3>
+      {logMsg && <p className="small muted">{logMsg}</p>}
+      {logs && logs.length === 0 && <p className="small muted">No automation messages logged yet.</p>}
+      {logs && logs.map((l) => (
+        <p key={l.id} className="small"><strong>{l.trigger}</strong> · {l.template} · {l.status} · {l.sent_at ? new Date(l.sent_at).toLocaleString('en-IN') : ''}</p>
+      ))}
+
+      <h3>Setup checklist — connect the real automation</h3>
+      <ol className="small">
+        <li>Create a Meta WhatsApp Business account and verify a business number.</li>
+        <li>In Meta, create and get approved these utility templates: {AUTOMATION_FLOWS.map((f) => f.templateName).join(', ')} — use the wording shown in the previews above (confirmations, reminders and follow-ups only, never marketing wording).</li>
+        <li>Add in Vercel env vars: <code>WHATSAPP_TOKEN</code>, <code>WHATSAPP_PHONE_NUMBER_ID</code>, <code>WHATSAPP_VERIFY_TOKEN</code> (a phrase you choose), plus <code>CRON_SECRET</code> and <code>SUPABASE_SERVICE_ROLE_KEY</code> for the daily 09:00 IST follow-up cron. Never put these values in code.</li>
+        <li>Set the Meta webhook URL to your site address + <code>/api/whatsapp/webhook</code> and verify it with your chosen verify token.</li>
+        <li>Run <code>supabase/whatsapp_automation.sql</code> once in the Supabase SQL editor so the automation log and queue persist.</li>
+        <li>Send STOP from a test number and confirm no further automation follows. No Meta account has been connected from this site, and no automated message has been sent.</li>
+      </ol>
+    </div>
+  );
+}
+
 function AdminView({ listings, enquiries, profiles, profile, onRefresh, onEdit, onDelete, onAdd, onStory, storyId, onEnquiryDone, imgOverrides, onImgOverride, onResetImages, onSaveHeadline, headline, layoutToggles, onLayoutToggle, waNumber, onWaNumber, onStatus, onOpenListing }: {
   listings: Listing[]; enquiries: Enquiry[]; profiles: Profile[]; profile: Profile | null;
   onRefresh: () => void; onEdit: (l: Listing) => void; onDelete: (id: string) => void; onAdd: () => void;
@@ -1614,7 +1750,7 @@ function AdminView({ listings, enquiries, profiles, profile, onRefresh, onEdit, 
   layoutToggles: { showCollections: boolean; showDivisions: boolean; compactCards: boolean }; onLayoutToggle: (k: 'showCollections' | 'showDivisions' | 'compactCards') => void;
   waNumber: string; onWaNumber: (v: string) => void; onStatus: (id: string, status: string) => void; onOpenListing: (l: Listing) => void;
 }) {
-  const [tab, setTab] = useState<'overview' | 'listings' | 'enquiries' | 'users' | 'story' | 'appearance' | 'whatsapp'>('overview');
+  const [tab, setTab] = useState<'overview' | 'listings' | 'enquiries' | 'users' | 'story' | 'appearance' | 'whatsapp' | 'automation'>('overview');
   const [waDraft, setWaDraft] = useState(waNumber);
   const [q, setQ] = useState('');
   const [headlineDraft, setHeadlineDraft] = useState(headline);
@@ -1652,7 +1788,7 @@ function AdminView({ listings, enquiries, profiles, profile, onRefresh, onEdit, 
         <button className="btn" onClick={onAdd}>+ Add Property</button>
       </div>
       <div style={{ display: 'flex', gap: 8, marginTop: 12, flexWrap: 'wrap' }}>
-        {(['overview', 'listings', 'enquiries', 'users', 'story', 'appearance', 'whatsapp'] as const).map((t) => <button key={t} className={'chip' + (tab === t ? ' on' : '')} onClick={() => setTab(t)}>{t === 'users' ? 'Active Users' : t === 'appearance' ? 'Site Dashboard' : t === 'whatsapp' ? 'WhatsApp Leads' : t[0].toUpperCase() + t.slice(1)}</button>)}
+        {(['overview', 'listings', 'enquiries', 'users', 'story', 'appearance', 'whatsapp', 'automation'] as const).map((t) => <button key={t} className={'chip' + (tab === t ? ' on' : '')} onClick={() => setTab(t)}>{t === 'users' ? 'Active Users' : t === 'appearance' ? 'Site Dashboard' : t === 'whatsapp' ? 'WhatsApp Leads' : t === 'automation' ? 'Automation' : t[0].toUpperCase() + t.slice(1)}</button>)}
       </div>
       {tab === 'overview' && (() => {
         const parsed = enquiries.map((e) => parseLead(e, listings));
@@ -1747,6 +1883,9 @@ function AdminView({ listings, enquiries, profiles, profile, onRefresh, onEdit, 
       )}
       {tab === 'whatsapp' && (
         <WhatsAppLeadsView enquiries={enquiries} listings={listings} waNumber={waNumber} onStatus={onStatus} onOpenListing={onOpenListing} />
+      )}
+      {tab === 'automation' && (
+        <AutomationView enquiries={enquiries} listings={listings} />
       )}
       {tab === 'enquiries' && (
         <div style={{ marginTop: 14 }}>
