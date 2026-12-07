@@ -280,7 +280,11 @@ export default function Home() {
   async function submitEnquiry(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault();
     const fd = new FormData(e.currentTarget);
+    // Client-generated id: the insert returns no rows under RLS (enquiries
+    // are admin-read only), so the id is needed to auto-fire automation.
+    const enquiryId = (globalThis.crypto?.randomUUID ? globalThis.crypto.randomUUID() : `lead-${Date.now()}-${Math.random().toString(36).slice(2)}`);
     const payload = {
+      id: enquiryId,
       listing_id: enquiry.listing?.id ?? null,
       listing_name: enquiry.listing?.name ?? null,
       name: String(fd.get('name') || '').trim(),
@@ -293,6 +297,14 @@ export default function Home() {
     if (supabase) {
       const { error } = await supabase.from('enquiries').insert(payload);
       if (error) { setNotice('Could not send enquiry: ' + error.message); return; }
+      // Auto-fire the welcome automation: fire-and-forget, never blocks the
+      // UI and never fails the lead save. The server derives everything
+      // from the stored lead; nothing is shown to the visitor.
+      void fetch('/api/whatsapp/trigger', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ trigger: 'lead_created', leadId: enquiryId }),
+      }).catch(() => {});
     }
     setEnquiry({ open: false, listing: null, kind: 'Get in Touch' });
     setNotice('Thank you. Nest Group will get in touch — no developer details are shared directly.');
@@ -1180,25 +1192,39 @@ function LeadSheet({ listing, kind, preset, listings, waNumber, defaultName, def
   };
   const visitText = needs.visit || undefined;
 
-  async function saveLead(): Promise<boolean> {
+  async function saveLead(): Promise<string | false> {
     if (!name.trim()) { setErr('Please add your name.'); return false; }
     if (!/^\d{10}$/.test(phone.replace(/\s/g, ''))) { setErr('Phone must be 10 digits.'); return false; }
     setErr(''); setBusy(true);
     const labelled = needsToMessageLines(needs);
     const fullMessage = message.trim() ? `${labelled}\n\n${message.trim()}` : labelled;
+    // Client-generated id: the insert returns no rows under RLS, so the id
+    // is needed to auto-fire automation after the save succeeds.
+    const leadId = (globalThis.crypto?.randomUUID ? globalThis.crypto.randomUUID() : `lead-${Date.now()}-${Math.random().toString(36).slice(2)}`);
+    const trigger = kind === 'Site Visit' ? 'site_visit_booked' : 'lead_created';
     if (supabase) {
       const { error } = await supabase.from('enquiries').insert({
+        id: leadId,
         listing_id: listing?.id ?? null,
         listing_name: listing?.name ?? null,
         name: name.trim(), phone: phone.replace(/\s/g, ''),
-        email: null, kind, message: fullMessage, status: 'New',
+        email: null, kind, message: fullMessage,
+        status: kind === 'Site Visit' ? 'Site Visit Booked' : 'New',
       });
       setBusy(false);
       if (error) { setErr('Could not save: ' + error.message); return false; }
+      // Auto-fire automation: fire-and-forget, never blocks the UI and
+      // never fails the lead save. The server derives everything from the
+      // stored lead; nothing automation-related is shown to the visitor.
+      void fetch('/api/whatsapp/trigger', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ trigger, leadId }),
+      }).catch(() => {});
     } else {
       setBusy(false);
     }
-    return true;
+    return leadId;
   }
 
   async function confirmOnWhatsApp() {

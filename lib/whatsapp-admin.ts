@@ -64,12 +64,28 @@ export async function requireAdmin(
  *  supabase/whatsapp_automation.sql) — the routes must never crash for it. */
 export async function logAutomation(
   client: SupabaseClient | null,
-  row: { enquiry_id: string; trigger: string; template: string; status: string },
+  row: { enquiry_id: string | null; trigger: string; template: string; status: string },
 ): Promise<void> {
   if (!client) return;
   try {
     await client.from('whatsapp_logs').insert({ ...row, sent_at: new Date().toISOString() });
   } catch {
     // Table not created yet — log view reports this honestly in Admin.
+  }
+}
+
+/** Best-effort deferred-queue write (quiet hours). Silently skipped when
+ *  the automation_queue table has not been created yet — routes must never
+ *  crash for it. The followups cron re-evaluates due messages from the
+ *  shared enquiries table, so no second scheduler reads this queue. */
+export async function queueAutomation(
+  client: SupabaseClient | null,
+  row: { enquiry_id: string; trigger: string; payload: string; due_at: string },
+): Promise<void> {
+  if (!client) return;
+  try {
+    await client.from('automation_queue').insert({ ...row, status: 'pending' });
+  } catch {
+    // Table not created yet — the deferral is still reported in the response.
   }
 }

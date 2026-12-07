@@ -4,7 +4,7 @@
 // message is returned as a preview ({queued:true, connected:false}) with a
 // wa.me fallback link — nothing is claimed as sent and no token is exposed.
 import { NextResponse } from 'next/server';
-import { requireAdmin, serverSupabaseFor, logAutomation } from  '../../../../lib/whatsapp-admin';
+import { requireAdmin, serverSupabaseFor, logAutomation, queueAutomation } from  '../../../../lib/whatsapp-admin';
 import { sendWhatsAppMessage, whatsappApiConfigured } from  '../../../../lib/whatsapp-server';
 import {
   AUTOMATION_FLOWS,
@@ -74,6 +74,9 @@ export async function POST(req: Request) {
     });
   }
   if (isQuietHours()) {
+    const dueAt = nextSendWindow();
+    await queueAutomation(client, { enquiry_id: lead.id, trigger, payload: message, due_at: dueAt });
+    await logAutomation(client, { enquiry_id: lead.id, trigger, template: flow?.templateName || trigger, status: 'deferred' });
     return NextResponse.json({
       queued: true,
       connected: true,

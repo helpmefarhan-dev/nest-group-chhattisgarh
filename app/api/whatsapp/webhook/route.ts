@@ -8,7 +8,7 @@ import { NextResponse } from 'next/server';
 import { sendWhatsAppMessage, whatsappApiConfigured } from  '../../../../lib/whatsapp-server';
 import { buildKeywordReply, isOptOutText } from  '../../../../lib/whatsapp-automation';
 import { SEED_LISTINGS, rowToListing } from  '../../../../lib/seed';
-import { serviceSupabase } from  '../../../../lib/whatsapp-admin';
+import { logAutomation, serviceSupabase } from  '../../../../lib/whatsapp-admin';
 import type { Listing } from  '../../../../lib/types';
 
 const NOT_CONNECTED =
@@ -58,8 +58,29 @@ export async function POST(req: Request) {
     const from = String(m.from || '').replace(/\D/g, '');
     const text = String(m.text?.body || '');
     if (!from || !text) continue;
-    // STOP / opt-out: record the opt-out, never reply with automation again.
+    // STOP / opt-out: persist the opt-out (service-role client only, when
+    // configured) so the trigger route and the follow-up evaluation exclude
+    // this number's leads. Best-effort: never crash, never require the key.
     if (isOptOutText(text)) {
+      try {
+        const svc = serviceSupabase();
+        if (svc) {
+          const last10 = from.slice(-10);
+          const { data: rows } = await svc.from('enquiries').select('id, phone').limit(200);
+          const matched = ((rows as { id: string; phone: string }[] | null) || []).filter(
+            (r) => String(r.phone || '').replace(/\D/g, '').slice(-10) === last10,
+          );
+          if (matched.length) {
+            for (const r of matched) {
+              await logAutomation(svc, { enquiry_id: r.id, trigger: 'opt_out', template: 'opt_out', status: 'opted_out' });
+            }
+          } else {
+            await logAutomation(svc, { enquiry_id: null, trigger: 'opt_out', template: 'opt_out', status: 'opted_out' });
+          }
+        }
+      } catch {
+        // Opt-out persistence is best-effort; the reply below still honours it.
+      }
       results.push({ from, intent: 'stop', sent: false, connected: whatsappApiConfigured(), note: 'Opt-out recorded. No further automation messages will be sent to this number.' });
       continue;
     }
